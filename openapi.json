@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "LiveReacting API",
-    "description": "API for programmatic access to LiveReacting functionality.\n\n> **Included with every paid plan.** Accounts on the Free plan cannot use the API. For support, contact us at [hello@livereacting.com](mailto:hello@livereacting.com).\n\n## Authentication\n\nAll API requests require authentication via API key. Include your API key in the Authorization header:\n\n```\nAuthorization: Bearer lr_your_api_key_here\n```\n\nAPI keys can be created and managed in the [Developer section](https://studio.livereacting.com/developer) of LiveReacting Studio.\n\n### Who can use the API\n\nAPI access is included with **every paid plan**. Accounts on the Free plan cannot create a key, and a\nkey that already exists returns `403 API_ACCESS_REQUIRES_PAID_PLAN` on every request. Entitlement is\nchecked per request, so a downgrade or a lapsed subscription takes effect immediately rather than at\nkey rotation.\n\n## Rate Limiting\n\nThe API is rate limited to **150 requests per minute** per user account (shared across all your API keys).\n\nRate limit information is returned in response headers:\n- `RateLimit-Limit`: Maximum requests per window\n- `RateLimit-Remaining`: Remaining requests in current window\n- `RateLimit-Reset`: Unix timestamp when the rate limit resets\n\nWhen the rate limit is exceeded, the API returns a `429 Too Many Requests` response.\n\nNeed higher rate limits? [Contact us](mailto:hello@livereacting.com) to discuss your use case.\n\n## Key Concepts\n\n### Data Model\n\n```\nProject\n├── Scenes (one active at a time)\n│   └── Layers (video playlists, audio playlists, single videos)\n│       └── Files (with optional ad break configuration)\n├── Streaming Destinations (YouTube, Facebook, Twitch, RTMP)\n└── Live Stream (running broadcast instance)\n```\n\nA **project** is the top-level container — it holds scenes, layers, streaming destinations, and all configuration for your stream.\n\n**Scenes** organize your content into switchable groups. Only one scene is active at a time. Each scene contains **layers** — the visual and audio elements of your stream. The API supports creating and managing `videoPlaylist`, `audioPlaylist`, and `video` layers. Other layer types (text, images, overlays) appear in API responses but can only be edited through the [LiveReacting Studio UI](https://studio.livereacting.com).\n\n### Auto-Scene Switching\n\nScenes can be chained together: when a video playlist in one scene finishes playing, the stream automatically transitions to a specified next scene. This is configured per layer via the `nextScene` setting.\n\nFor example, in a 24/7 stream with daily content, each day is a scene. Day 1's playlist finishes → auto-switches to Day 2 → Day 2 finishes → auto-switches to Day 3, and so on. New days can be added to the chain at any time via the API.\n\n`loop` and `nextScene` are mutually exclusive — a layer can either loop its playlist or switch to another scene when done, but not both.\n\n### Live Streams and Syncing\n\nA **live stream** is a running broadcast created from a project. When you start a stream, LiveReacting snapshots the project's current configuration and begins broadcasting to your connected destinations.\n\nA project can have **one active live stream** (status `LIVE` or `PREPARING`) and **multiple scheduled streams** set for future times. You cannot start a new stream while one is already active or scheduled.\n\n**Draft vs Live:** Changes you make via the API (updating playlists, creating scenes, etc.) modify the **project** — not the live stream directly. Whether changes reach the running stream depends on the **auto-sync** setting:\n\n| `autoSynch` | Behavior |\n|---|---|\n| `true` | Changes push to the live stream immediately. API responses include `synced: true`. |\n| `false` (default) | Changes stay in draft. Call `POST /projects/{id}/sync` to push them manually. |\n\nThe `unsyncedLive` field in project details indicates whether the project has unpushed changes (`true` = out of sync with live).\n\n### Streaming Destinations\n\nDestinations (YouTube channels, Facebook pages, custom RTMP endpoints) must be connected through the [LiveReacting Studio UI](https://studio.livereacting.com). The API can list and validate existing destinations but cannot connect new ones or refresh expired tokens. A project needs at least one valid destination before you can start a live stream.\n\n### Media Library\n\nFiles (video, audio, image) live in your **media library**, independent of any project. Import files from Google Drive, Dropbox, YouTube or a direct link to a media file, upload a file from your own machine with `POST /files/upload`, or upload through the Studio UI. Once in your library, reference files by `fileId` when building playlists.\n\nOrganize files into **folders** by type. Import multiple files into a folder, then retrieve them all with a single request — useful for batching content for a specific day or show.\n\n## Response Format\n\n### Success Responses\n\nSuccess responses return data directly with appropriate HTTP status codes (2xx). There is no wrapper object - HTTP status codes indicate success.\n\n```json\n// Single resource (200 OK)\n{ \"id\": \"123\", \"name\": \"My Project\", ... }\n\n// Collection (200 OK)\n{ \"projects\": [...], \"total\": 42, \"limit\": 20, \"offset\": 0 }\n```\n\n### Error Responses\n\nAll error responses follow a consistent format:\n\n```json\n{\n  \"error\": true,\n  \"code\": \"ERROR_CODE\",\n  \"message\": \"Human-readable error description\"\n}\n```\n\n### Common Error Codes\n\n| Code | HTTP Status | Description |\n|------|-------------|-------------|\n| INVALID_API_KEY | 401 | The API key is missing, invalid, or revoked |\n| API_ACCESS_REQUIRES_PAID_PLAN | 403 | The key is valid, but the account is not on a paid plan |\n| RATE_LIMITED | 429 | Too many requests, slow down |\n| VALIDATION_ERROR | 400 | Request validation failed |\n| DESTINATION_NOT_FOUND | 400 | One or more destination IDs not found |\n| LIVE_PROJECT_RESTRICTION | 400 | Cannot update field while stream is active/scheduled |\n| PROJECT_NOT_FOUND | 404 | The specified project was not found |\n| LAYER_NOT_FOUND | 404 | The specified layer was not found |\n| SCENE_NOT_FOUND | 404 | The specified scene was not found |\n| LAYER_LIMIT_REACHED | 400 | Maximum 800 layers per project |\n| SCENE_LIMIT_REACHED | 400 | Maximum 300 scenes per project |\n| PROJECT_FILE_LIMIT_REACHED | 400 | Maximum 7000 playlist files per project |\n| LAST_SCENE_DELETE | 400 | Cannot delete the last scene in a project |\n| UNSUPPORTED_LAYER_TYPE | 400 | Layer type not supported for this operation |\n| LOOP_NEXT_SCENE_CONFLICT | 400 | Cannot enable loop when nextScene is active (mutually exclusive) |\n| INVALID_NEXT_SCENE | 400 | nextScene ID does not exist in project |\n| FILE_NOT_FOUND | 404 | One or more files not found or not owned. On playlist writes, `details.missingFileIds` (the first 20) and `details.missingFileCount` name the ids that were not found |\n| FILE_LIMIT_REACHED | 400 | Maximum 600 files per playlist |\n| NO_ACTIVE_LIVE | 400 | No active live stream for the project |\n| NO_DESTINATIONS | 400 | Project has no streaming destinations |\n| DESTINATION_TOKEN_INVALID | 400 | One or more destinations have invalid/expired tokens |\n| PLUGIN_MODE_NOT_SUPPORTED | 400 | Plugin mode projects cannot use external API |\n| PROJECT_ALREADY_LIVE | 400 | Project already has an active or scheduled stream |\n| ACTIVE_SCHEDULES_EXIST | 400 | Must cancel existing schedules before creating new ones |\n| MANUAL_DURATION_MULTI_SCHEDULE | 400 | Multi-schedule requires fixed duration (not manual) |\n| SCHEDULING_CONFLICT | 400 | Scheduled time conflicts with existing streams |\n| LIMIT_REACHED | 403 | Free trial or concurrent streams limit reached |\n| NO_ACTIVE_STREAM | 404 | No active stream found for this project |\n| LIVE_NOT_FOUND | 404 | The specified live stream was not found |\n| FORMAT_NOT_AVAILABLE | 403 | Format requires a higher plan tier |\n| FEATURE_NOT_AVAILABLE | 403 | Feature not available for this account (playlist analytics is on request; YouTube analytics needs an active paid plan) |\n| PLATFORM_ERROR | 502 | Platform API error (YouTube, Facebook, etc.) |\n\n## Feature Requests\n\nMissing a feature or have a specific use case? [Contact us](mailto:hello@livereacting.com) - we're happy to discuss additions to the API.\n",
+    "description": "API for programmatic access to LiveReacting functionality.\n\n> **Included with every paid plan.** Accounts on the Free plan cannot use the API. For support, contact us at [hello@livereacting.com](mailto:hello@livereacting.com).\n\n## Authentication\n\nAll API requests require authentication via API key. Include your API key in the Authorization header:\n\n```\nAuthorization: Bearer lr_your_api_key_here\n```\n\nAPI keys can be created and managed in the [Developer section](https://studio.livereacting.com/developer) of LiveReacting Studio.\n\n### Who can use the API\n\nAPI access is included with **every paid plan**. Accounts on the Free plan cannot create a key, and a\nkey that already exists returns `403 API_ACCESS_REQUIRES_PAID_PLAN` on every request. Entitlement is\nchecked per request, so a downgrade or a lapsed subscription takes effect immediately rather than at\nkey rotation.\n\n## Rate Limiting\n\nThe API is rate limited to **150 requests per minute** per user account (shared across all your API keys).\n\nRate limit information is returned in response headers:\n- `RateLimit-Limit`: Maximum requests per window\n- `RateLimit-Remaining`: Remaining requests in current window\n- `RateLimit-Reset`: Unix timestamp when the rate limit resets\n\nWhen the rate limit is exceeded, the API returns a `429 Too Many Requests` response.\n\nNeed higher rate limits? [Contact us](mailto:hello@livereacting.com) to discuss your use case.\n\n## Key Concepts\n\n### Data Model\n\n```\nProject\n├── Scenes (one active at a time)\n│   └── Layers (video playlists, audio playlists, single videos)\n│       └── Files (with optional ad break configuration)\n├── Streaming Destinations (YouTube, Facebook, Twitch, RTMP)\n└── Live Stream (running broadcast instance)\n```\n\nA **project** is the top-level container — it holds scenes, layers, streaming destinations, and all configuration for your stream.\n\n**Scenes** organize your content into switchable groups. Only one scene is active at a time. Each scene contains **layers** — the visual and audio elements of your stream. The API supports creating and managing `videoPlaylist`, `audioPlaylist`, and `video` layers. Other layer types (text, images, overlays) appear in API responses but can only be edited through the [LiveReacting Studio UI](https://studio.livereacting.com).\n\n### Auto-Scene Switching\n\nScenes can be chained together: when a video playlist in one scene finishes playing, the stream automatically transitions to a specified next scene. This is configured per layer via the `nextScene` setting.\n\nFor example, in a 24/7 stream with daily content, each day is a scene. Day 1's playlist finishes → auto-switches to Day 2 → Day 2 finishes → auto-switches to Day 3, and so on. New days can be added to the chain at any time via the API.\n\n`loop` and `nextScene` are mutually exclusive — a layer can either loop its playlist or switch to another scene when done, but not both.\n\n### Live Streams and Syncing\n\nA **live stream** is a running broadcast created from a project. When you start a stream, LiveReacting snapshots the project's current configuration and begins broadcasting to your connected destinations.\n\nA project can have **one active live stream** (status `LIVE` or `PREPARING`) and **multiple scheduled streams** set for future times. You cannot start a new stream while one is already active or scheduled.\n\n**Draft vs Live:** Changes you make via the API (updating playlists, creating scenes, etc.) modify the **project** — not the live stream directly. Whether changes reach the running stream depends on the **auto-sync** setting:\n\n| `autoSynch` | Behavior |\n|---|---|\n| `true` | Changes push to the live stream immediately. API responses include `synced: true`. |\n| `false` (default) | Changes stay in draft. Call `POST /projects/{id}/sync` to push them manually. |\n\nThe `unsyncedLive` field in project details indicates whether the project has unpushed changes (`true` = out of sync with live).\n\n### Streaming Destinations\n\nDestinations (YouTube channels, Facebook pages, custom RTMP endpoints) must be connected through the [LiveReacting Studio UI](https://studio.livereacting.com). The API can list and validate existing destinations but cannot connect new ones or refresh expired tokens. A project needs at least one valid destination before you can start a live stream.\n\n### Media Library\n\nFiles (video, audio, image) live in your **media library**, independent of any project. Import files from Google Drive, Dropbox, YouTube or a direct link to a media file, upload a file from your own machine with `POST /files/upload`, or upload through the Studio UI. Once in your library, reference files by `fileId` when building playlists.\n\nOrganize files into **folders** by type. Import multiple files into a folder, then retrieve them all with a single request — useful for batching content for a specific day or show.\n\n### Restarting a Stream\n\nTwo calls restart a running stream without ending the broadcast on its destinations:\n\n| Call | What happens | Use it when |\n|---|---|---|\n| [Soft restart](#tag/live/POST/projects/{id}/live/soft-restart): `POST /projects/{id}/live/soft-restart` | Quick reload of your stream. Viewers see a one-second blink, then everything continues from the previous position. Your live stream stays connected. | Something in your stream looks stuck or frozen |\n| [Hard restart](#tag/live/POST/projects/{id}/live/hard-restart): `POST /projects/{id}/live/hard-restart` | Restarts the stream, usually on a new server, with a 10-30 second gap. Your live stream link stays the same, and the stream continues from the previous position. | A soft restart did not help, or the stream is not starting |\n\n**Limits per stream:**\n- Soft restart: one every 30 seconds, and none within 3 minutes after a hard restart.\n- Hard restart: one every 5 minutes, and at most 4 in any 60 minutes (rolling window).\n\n**Recommended usage:**\n- Wait at least 4 minutes of a real problem before you restart. Short drops often recover on their own.\n- Try a soft restart first. Use a hard restart only when the soft restart did not help, or when it returns `STREAM_NOT_RESPONDING`.\n- Send one restart at a time, and check the stream before you send another.\n- Never restart because of motion or audio alone (for example a static frame or a quiet part of a video).\n\n**What 200 means:** the restart was sent. For a hard restart, it means the restart has started, not that the stream is playing again. Check the stream after a minute or two.\n\n**What 429 means:** `RESTART_COOLDOWN` means a restart was sent within the cooldown, or an earlier restart's result is unknown. Check the stream before you act. `RESTART_LIMIT` means the hourly hard-restart limit is reached. Both carry a `Retry-After` header and `retryAfterSeconds`.\n\n**Restarts by our team or by automatic recovery** also affect the limits: such a hard restart starts the 5-minute cooldown and the 3-minute soft-restart block, but does not count toward your hourly limit. Such a soft restart starts nothing, so `lastSoftRestartAt` shows only your own soft restarts. `lastHardRestartAt` (on [Get project details](#tag/projects/GET/projects/{id}), `GET /projects/{id}`) shows the latest hard restart from any source.\n\n### Now Playing\n\nThe [now playing endpoint](#tag/layers/GET/projects/{id}/layers/{layerId}/now-playing) (`GET /projects/{id}/layers/{layerId}/now-playing`) returns the item a video playlist layer plays in the running stream, when it started, and what plays next. It shows what the live stream plays: if the project has changes you have not synced yet, the live stream can still play the earlier version.\n\nLimits of this endpoint:\n- `next` is the planned item. The player skips a file that fails to play, so the item that actually follows can differ.\n- Ad breaks and recoveries reset the clock anchor (`startedPlayingTime` and `startedPlayingFrom`).\n- The clock is the scheduled position, not proof of playback.\n\n## Response Format\n\n### Success Responses\n\nSuccess responses return data directly with appropriate HTTP status codes (2xx). There is no wrapper object - HTTP status codes indicate success.\n\n```json\n// Single resource (200 OK)\n{ \"id\": \"123\", \"name\": \"My Project\", ... }\n\n// Collection (200 OK)\n{ \"projects\": [...], \"total\": 42, \"limit\": 20, \"offset\": 0 }\n```\n\n### Error Responses\n\nAll error responses follow a consistent format:\n\n```json\n{\n  \"error\": true,\n  \"code\": \"ERROR_CODE\",\n  \"message\": \"Human-readable error description\"\n}\n```\n\n### Common Error Codes\n\n| Code | HTTP Status | Description |\n|------|-------------|-------------|\n| INVALID_API_KEY | 401 | The API key is missing, invalid, or revoked |\n| API_ACCESS_REQUIRES_PAID_PLAN | 403 | The key is valid, but the account is not on a paid plan |\n| RATE_LIMITED | 429 | Too many requests, slow down |\n| VALIDATION_ERROR | 400 | Request validation failed |\n| DESTINATION_NOT_FOUND | 400 | One or more destination IDs not found |\n| LIVE_PROJECT_RESTRICTION | 400 | Cannot update field while stream is active/scheduled |\n| PROJECT_NOT_FOUND | 404 | The specified project was not found |\n| LAYER_NOT_FOUND | 404 | The specified layer was not found |\n| SCENE_NOT_FOUND | 404 | The specified scene was not found |\n| LAYER_LIMIT_REACHED | 400 | Maximum 800 layers per project |\n| SCENE_LIMIT_REACHED | 400 | Maximum 300 scenes per project |\n| PROJECT_FILE_LIMIT_REACHED | 400 | Maximum 7000 playlist files per project |\n| LAST_SCENE_DELETE | 400 | Cannot delete the last scene in a project |\n| UNSUPPORTED_LAYER_TYPE | 400 | Layer type not supported for this operation |\n| LOOP_NEXT_SCENE_CONFLICT | 400 | Cannot enable loop when nextScene is active (mutually exclusive) |\n| INVALID_NEXT_SCENE | 400 | nextScene ID does not exist in project |\n| FILE_NOT_FOUND | 404 | One or more files not found or not owned. On playlist writes, `details.missingFileIds` (the first 20) and `details.missingFileCount` name the ids that were not found |\n| FILE_LIMIT_REACHED | 400 | Maximum 600 files per playlist |\n| NO_ACTIVE_LIVE | 400 | No active live stream for the project |\n| NO_DESTINATIONS | 400 | Project has no streaming destinations |\n| DESTINATION_TOKEN_INVALID | 400 | One or more destinations have invalid/expired tokens |\n| PLUGIN_MODE_NOT_SUPPORTED | 400 | Plugin mode projects cannot use external API |\n| PROJECT_ALREADY_LIVE | 400 | Project already has an active or scheduled stream |\n| ACTIVE_SCHEDULES_EXIST | 400 | Must cancel existing schedules before creating new ones |\n| MANUAL_DURATION_MULTI_SCHEDULE | 400 | Multi-schedule requires fixed duration (not manual) |\n| SCHEDULING_CONFLICT | 400 | Scheduled time conflicts with existing streams |\n| LIMIT_REACHED | 403 | Free trial or concurrent streams limit reached |\n| NO_ACTIVE_STREAM | 404 | No active stream found for this project |\n| LIVE_NOT_FOUND | 404 | The specified live stream was not found |\n| FORMAT_NOT_AVAILABLE | 403 | Format requires a higher plan tier |\n| FEATURE_NOT_AVAILABLE | 403 | Feature not available for this account (playlist analytics is on request; YouTube analytics needs an active paid plan) |\n| RESTART_COOLDOWN | 429 | A restart was sent within the cooldown, or its result is unknown. Check the stream before you act. Has `Retry-After`, `retryAfterSeconds` and `lastRestartAt` |\n| RESTART_LIMIT | 429 | At most 4 hard restarts per stream in any 60 minutes. Has `Retry-After` and `retryAfterSeconds` |\n| RESTART_IN_PROGRESS | 409 | A restart of this stream is already in progress |\n| STREAM_NOT_RESPONDING | 409 | The stream does not respond to a soft restart. Use a hard restart |\n| PLATFORM_ERROR | 502 | Platform API error (YouTube, Facebook, etc.), or a restart failed and nothing changed |\n| RESULT_UNKNOWN | 502 | The restart may have been sent. Check the stream before you retry |\n\n## Changelog\n\n| Date | Change |\n|---|---|\n| 2026-11 | Fade between the videos of a video playlist, and at the loop point of a looped video layer (`fade`, `fadeDuration`). See [Update a layer](#tag/layers/PUT/projects/{id}/layers/{layerId}). |\n| 2026-11 | Ad-break placeholder pool and shuffle for video playlists (`adPlaceholder.files`, `adPlaceholder.shuffle`). See [Update a layer](#tag/layers/PUT/projects/{id}/layers/{layerId}). |\n| 2026-10 | New: [Soft restart](#tag/live/POST/projects/{id}/live/soft-restart), [Hard restart](#tag/live/POST/projects/{id}/live/hard-restart) and [Now playing](#tag/layers/GET/projects/{id}/layers/{layerId}/now-playing) endpoints. [Get project details](#tag/projects/GET/projects/{id}) returns `lastSoftRestartAt` and `lastHardRestartAt`. |\n\n## Feature Requests\n\nMissing a feature or have a specific use case? [Contact us](mailto:hello@livereacting.com) - we're happy to discuss additions to the API.\n",
     "version": "1.0.0",
     "contact": {
       "name": "LiveReacting Support",
@@ -812,6 +812,22 @@
                     "description": "Scene ID to switch to when video ends. Cannot be used with loop=true.",
                     "example": "507f1f77bcf86cd799439012"
                   },
+                  "fade": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "true makes the video fade out and back in each time it restarts, picture and sound. It has an effect only with `loop` `true`."
+                  },
+                  "fadeDuration": {
+                    "type": "number",
+                    "enum": [
+                      0.5,
+                      1,
+                      1.5,
+                      2
+                    ],
+                    "default": 1,
+                    "description": "Length of the fade in seconds. The fade-out and the fade-in each take this long. It has an effect only when `fade` is `true`."
+                  },
                   "isPlaying": {
                     "type": "boolean",
                     "description": "Current playback state (read-only)",
@@ -846,6 +862,8 @@
             "volume": 10,
             "loop": false,
             "nextScene": null,
+            "fade": false,
+            "fadeDuration": 1,
             "isPlaying": false,
             "duration": 120.5
           }
@@ -1027,9 +1045,25 @@
                     "description": "Enable shuffle/random playback order",
                     "default": false
                   },
+                  "fade": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "true makes each video fade out and the next one fade in, picture and sound. The videos do not overlap, so the playlist keeps its length."
+                  },
+                  "fadeDuration": {
+                    "type": "number",
+                    "enum": [
+                      0.5,
+                      1,
+                      1.5,
+                      2
+                    ],
+                    "default": 1,
+                    "description": "Length of the fade in seconds. The fade-out and the fade-in each take this long. It has an effect only when `fade` is `true`."
+                  },
                   "adPlaceholder": {
                     "nullable": true,
-                    "description": "Video placeholder shown during ad breaks. Null when not configured or disabled.",
+                    "description": "Video placeholder shown during ad breaks. Null when not configured or disabled.\n`enabled`, `fileId`, `fileName` and `duration` always describe the first placeholder video.\n`files` and `shuffle` appear only when the placeholder is a pool of 2 or more videos.\n",
                     "oneOf": [
                       {
                         "type": "object",
@@ -1047,18 +1081,52 @@
                           },
                           "fileId": {
                             "type": "string",
-                            "description": "ID of the placeholder video file",
+                            "description": "ID of the placeholder video file. For a pool, the first video in the list.",
                             "example": "507f1f77bcf86cd799439012"
                           },
                           "fileName": {
                             "type": "string",
-                            "description": "Name of the placeholder video file",
+                            "description": "Name of the placeholder video file. For a pool, the first video in the list.",
                             "example": "placeholder.mp4"
                           },
                           "duration": {
                             "type": "number",
-                            "description": "Duration of the placeholder video in seconds",
+                            "description": "Duration of the placeholder video in seconds. For a pool, the first video in the list.",
                             "example": 30
+                          },
+                          "files": {
+                            "type": "array",
+                            "description": "All placeholder videos, in play order, the first video included.\nPresent only for a pool of 2 or more videos.\n",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "fileId",
+                                "fileName",
+                                "duration"
+                              ],
+                              "properties": {
+                                "fileId": {
+                                  "type": "string",
+                                  "description": "ID of the placeholder video file",
+                                  "example": "507f1f77bcf86cd799439012"
+                                },
+                                "fileName": {
+                                  "type": "string",
+                                  "description": "Name of the placeholder video file",
+                                  "example": "placeholder.mp4"
+                                },
+                                "duration": {
+                                  "type": "number",
+                                  "description": "Duration of the placeholder video in seconds",
+                                  "example": 30
+                                }
+                              }
+                            }
+                          },
+                          "shuffle": {
+                            "type": "boolean",
+                            "description": "`false` plays the videos in list order. `true` plays every video once per round, in a new random order each round.\nPresent only for a pool of 2 or more videos. This is separate from the playlist's own `shuffle`.\n",
+                            "example": false
                           }
                         }
                       },
@@ -1099,12 +1167,32 @@
             "showFileName": true,
             "showProgressBar": false,
             "shuffle": false,
+            "fade": false,
+            "fadeDuration": 1,
             "namePosition": "bottom left",
             "adPlaceholder": {
               "enabled": true,
               "fileId": "507f1f77bcf86cd799439012",
-              "fileName": "placeholder.mp4",
-              "duration": 30
+              "fileName": "placeholder-1.mp4",
+              "duration": 30,
+              "files": [
+                {
+                  "fileId": "507f1f77bcf86cd799439012",
+                  "fileName": "placeholder-1.mp4",
+                  "duration": 30
+                },
+                {
+                  "fileId": "507f1f77bcf86cd799439013",
+                  "fileName": "placeholder-2.mp4",
+                  "duration": 45
+                },
+                {
+                  "fileId": "507f1f77bcf86cd799439014",
+                  "fileName": "placeholder-3.mp4",
+                  "duration": 20
+                }
+              ],
+              "shuffle": true
             },
             "files": [
               {
@@ -1406,7 +1494,7 @@
           },
           "settings": {
             "type": "object",
-            "description": "Layer-specific settings. Available fields depend on the layer type.\n\n**Video layers (`type: \"video\"`):** `fileId`, `volume`, `loop`, `nextScene`\n\n**Playlist layers (`type: \"videoPlaylist\"` or `\"audioPlaylist\"`):** `volume`, `loop`, `nextScene`, `files`, `showFileName`, `showProgressBar`, `textStylePreset`, `textStyles`, plus type-specific fields\n",
+            "description": "Layer-specific settings. Available fields depend on the layer type.\n\n**Video layers (`type: \"video\"`):** `fileId`, `volume`, `loop`, `nextScene`, `fade`, `fadeDuration`\n\n**Playlist layers (`type: \"videoPlaylist\"` or `\"audioPlaylist\"`):** `volume`, `loop`, `nextScene`, `files`, `showFileName`, `showProgressBar`, `textStylePreset`, `textStyles`, plus type-specific fields\n",
             "properties": {
               "fileId": {
                 "type": "string",
@@ -1465,9 +1553,23 @@
                 "type": "boolean",
                 "description": "Enable shuffle/random playback order (audioPlaylist & videoPlaylist). Server auto-generates seed and resets position."
               },
+              "fade": {
+                "type": "boolean",
+                "description": "Fade (videoPlaylist & video). On a video playlist, true makes each video fade out and the next one fade in, picture and sound. The videos do not overlap, so the playlist keeps its length. On a video layer, true makes the video fade out and back in each time it restarts, and it has an effect only with `loop` `true`. A layer that never had the setting has `false`. Ignored for audioPlaylist."
+              },
+              "fadeDuration": {
+                "type": "number",
+                "enum": [
+                  0.5,
+                  1,
+                  1.5,
+                  2
+                ],
+                "description": "Length of the fade in seconds (videoPlaylist & video). The fade-out and the fade-in each take this long. It has an effect only when `fade` is `true`. A layer that never had the setting has `1`. Ignored for audioPlaylist."
+              },
               "adPlaceholder": {
                 "nullable": true,
-                "description": "Video placeholder during ad breaks (videoPlaylist only).\nSet `enabled: true` with a `fileId` to activate. Set `enabled: false` or `null` to disable/remove.\n",
+                "description": "Video placeholder during ad breaks (videoPlaylist only).\nSet `enabled: true` with a `fileId` for one video, or with `files` for several. Set `enabled: false` or `null` to disable/remove.\nOne placeholder video plays per ad break and loops to fill it.\n`adPlaceholder` is replaced as a whole: send the complete object every time.\n",
                 "oneOf": [
                   {
                     "type": "object",
@@ -1481,8 +1583,31 @@
                       },
                       "fileId": {
                         "type": "string",
-                        "description": "ID of a video file to use as placeholder (required when enabled=true)",
+                        "description": "ID of a video file to use as the one placeholder video.\nRequired when `enabled` is true, unless you send `files`. Ignored when you send `files`.\n",
                         "example": "507f1f77bcf86cd799439012"
+                      },
+                      "files": {
+                        "type": "array",
+                        "maxItems": 40,
+                        "description": "Several placeholder videos, up to 40, each video once. A repeated video is refused.\nIf you send both `files` and `fileId`, `files` wins.\nOne video plays per ad break. The videos play in list order, or in a shuffled order if `shuffle` is `true`.\nA list with one video works like `fileId`.\nChanging the list or its order starts again from the first video.\nIf a video cannot be used, the error names it in `details.fileId`.\n",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "fileId"
+                          ],
+                          "properties": {
+                            "fileId": {
+                              "type": "string",
+                              "description": "ID of a video file you own",
+                              "example": "507f1f77bcf86cd799439012"
+                            }
+                          }
+                        }
+                      },
+                      "shuffle": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "`false` plays the videos in list order. `true` plays every video once per round, in a new random order each round.\nThe first video of a round is never the last video of the round before.\nIt has an effect only with 3 or more videos. Two videos always alternate.\nThis is separate from the `shuffle` of the playlist itself.\n"
                       }
                     }
                   },
@@ -1752,7 +1877,7 @@
               },
               "files": {
                 "type": "array",
-                "description": "Playlist files (max 600). Replaces the entire playlist.\n\n**Configurable fields:** Only `fileId`, `name`, and `adPoints` can be set via this endpoint.\n\n**System-managed fields:** Response includes additional fields (`duration`, `isPlaying`, `playlistItemId`) that are read-only:\n- `duration` is automatically populated from file metadata\n- `isPlaying` is controlled via playback endpoints (`POST .../layers/{layerId}/play` and `.../stop`)\n- `playlistItemId` is a unique identifier for each playlist item\n\nTo control playback, use the dedicated [Playback](#tag/Playback) endpoints instead of modifying this array.\n",
+                "description": "Playlist files (max 600). Replaces the entire playlist.\n\n**Configurable fields:** Only `fileId`, `name`, and `adPoints` can be set via this endpoint.\n\n**System-managed fields:** Response includes additional fields (`duration`, `isPlaying`, `playlistItemId`) that are read-only:\n- `duration` is automatically populated from file metadata\n- `isPlaying` is controlled via playback endpoints (`POST .../layers/{layerId}/play` and `.../stop`)\n- `playlistItemId` is a unique identifier for each playlist item\n\nTo control playback, use the dedicated [Playback](#tag/playback) endpoints instead of modifying this array.\n",
                 "items": {
                   "type": "object",
                   "required": [
@@ -1955,6 +2080,20 @@
             "nullable": true,
             "description": "ID of the current live stream",
             "example": "507f1f77bcf86cd799439012"
+          },
+          "lastSoftRestartAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When your last soft restart of the active stream was sent (Studio or API). Restarts by our team\nor by automatic recovery do not set it. Null without an active stream or soft restart.\n",
+            "example": "2026-10-19T10:10:00.000Z"
+          },
+          "lastHardRestartAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When the last hard restart of the active stream was sent, from any source (Studio, API, our team\nor automatic recovery). Null without an active stream or hard restart.\n",
+            "example": "2026-10-19T10:00:00.000Z"
           },
           "viewers": {
             "type": "integer",
@@ -2897,6 +3036,200 @@
             "type": "integer",
             "description": "Number of concurrent viewers at that moment",
             "example": 150
+          }
+        }
+      },
+      "RestartResponse": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "soft",
+              "hard"
+            ],
+            "example": "hard"
+          },
+          "liveId": {
+            "type": "string",
+            "description": "ID of the restarted live stream",
+            "example": "507f1f77bcf86cd799439012"
+          },
+          "restartedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the restart was sent",
+            "example": "2026-10-19T10:00:00.000Z"
+          },
+          "nextAllowedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The earliest time the same call can succeed, counting the cooldown, the hourly hard-restart limit\nand (for soft restarts) the 3-minute block after a hard restart\n",
+            "example": "2026-10-19T10:05:00.000Z"
+          }
+        }
+      },
+      "RestartError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "boolean",
+            "example": true
+          },
+          "code": {
+            "type": "string",
+            "example": "RESTART_COOLDOWN"
+          },
+          "message": {
+            "type": "string",
+            "example": "The stream was restarted less than 5 minutes ago"
+          },
+          "retryAfterSeconds": {
+            "type": "integer",
+            "description": "Seconds until the call can succeed. Only on 429",
+            "example": 240
+          },
+          "lastRestartAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The restart that started the cooldown. Only on RESTART_COOLDOWN",
+            "example": "2026-10-19T10:00:00.000Z"
+          }
+        }
+      },
+      "NowPlayingItem": {
+        "type": "object",
+        "properties": {
+          "playlistItemId": {
+            "type": "string",
+            "description": "The item's id inside the playlist (`files[].playlistItemId` on the layer)",
+            "example": "a1b2c3"
+          },
+          "fileId": {
+            "type": "string",
+            "nullable": true,
+            "description": "The media library file id",
+            "example": "507f1f77bcf86cd799439033"
+          },
+          "name": {
+            "type": "string",
+            "nullable": true,
+            "example": "Episode 12"
+          },
+          "duration": {
+            "type": "number",
+            "description": "Duration in seconds",
+            "example": 1800
+          }
+        }
+      },
+      "NowPlayingResponse": {
+        "type": "object",
+        "properties": {
+          "liveId": {
+            "type": "string",
+            "example": "507f1f77bcf86cd799439012"
+          },
+          "serverTime": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Server time when the response was built. Use it to compute the position without clock skew",
+            "example": "2026-10-19T12:05:00.000Z"
+          },
+          "sceneActive": {
+            "type": "boolean",
+            "description": "True when the layer is in the active scene. A pinned layer is active in every scene",
+            "example": true
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "True when the layer is hidden",
+            "example": false
+          },
+          "loop": {
+            "type": "boolean",
+            "example": false
+          },
+          "shuffle": {
+            "type": "boolean",
+            "example": false
+          },
+          "current": {
+            "nullable": true,
+            "description": "The item that plays now, or null when nothing plays (also for an empty playlist)",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NowPlayingItem"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "startedPlayingTime": {
+                    "type": "string",
+                    "format": "date-time",
+                    "nullable": true,
+                    "description": "When the item started playing from `startedPlayingFrom`. Can be null right after the\nfirst play or for very short files\n",
+                    "example": "2026-10-19T12:00:00.000Z"
+                  },
+                  "startedPlayingFrom": {
+                    "type": "number",
+                    "nullable": true,
+                    "description": "The position in seconds the item started from at `startedPlayingTime`",
+                    "example": 0
+                  }
+                }
+              }
+            ]
+          },
+          "next": {
+            "nullable": true,
+            "description": "What plays after the current item. Null when `current` is null, the scene is not active or the\nlayer is hidden.\n- `item`: the next playlist item\n- `scene`: the playlist ends and the stream switches to `sceneId` (the layer's `nextScene`)\n- `reshuffle`: the shuffle cycle ends and a new shuffled order starts (shuffle with loop)\n- `end`: the playlist ends and nothing follows\n",
+            "oneOf": [
+              {
+                "allOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "item"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "$ref": "#/components/schemas/NowPlayingItem"
+                  }
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "scene"
+                    ]
+                  },
+                  "sceneId": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "reshuffle",
+                      "end"
+                    ]
+                  }
+                }
+              }
+            ]
           }
         }
       }
@@ -4119,7 +4452,7 @@
       },
       "put": {
         "summary": "Update a layer",
-        "description": "Update layer properties and settings. All fields are optional — send only what you want to change.\n\nSupports three layer types: `video`, `videoPlaylist`, and `audioPlaylist`.\n\n## Settings by Layer Type\n\nNot all settings fields apply to every layer type. Use this table to see what's available:\n\n| Field | video | videoPlaylist | audioPlaylist | Description |\n|-------|:-----:|:-------------:|:-------------:|-------------|\n| `fileId` | ✓ | | | Change the video file (resets playback state) |\n| `volume` | ✓ | ✓ | ✓ | Audio volume (0-10) |\n| `loop` | ✓ | ✓ | ✓ | Loop when playback ends |\n| `shuffle` | | ✓ | ✓ | Enable shuffle/random playback order |\n| `nextScene` | ✓ | ✓ | ✓ | Scene ID to auto-switch to when playback ends |\n| `files` | | ✓ | ✓ | Replace playlist files (max 600) |\n| `showFileName` | | ✓ | ✓ | Display file name overlay |\n| `showProgressBar` | | ✓ | ✓ | Show playback progress bar |\n| `namePosition` | | ✓ | | Position of file name overlay |\n| `adPlaceholder` | | ✓ | | Video placeholder during ad breaks |\n| `showCoverImage` | | | ✓ | Display album art/cover image |\n| `coverImageSize` | | | ✓ | Cover image size in pixels (30-180) |\n| `textStylePreset` | | ✓ | ✓ | Base style preset for text overlay |\n| `textStyles` | | ✓ | ✓ | Custom text styling (partial updates supported) |\n\nSee the schema below for full field details, types, and constraints.\n\n## Behavior Notes\n\n**Partial updates:** Only send fields you want to change. Existing values are preserved — including nested `textStyles`.\n\n**Changing a video file** (`fileId`): The file must be a video owned by you. Playback state is reset (`isPlaying`, `duration`, etc.).\n\n**Replacing playlist files** (`files`): Updating the `files` array resets all playback state. Behavior depends on whether the layer is currently active:\n- **Active scene (currently playing):** Playback stops immediately. Call the [Play](#tag/Playback/operation/playbackPlay) endpoint to resume (e.g., `{ \"index\": 0 }` for the first file).\n- **Inactive scene (not currently playing):** Playback will auto-start from the first file when the stream switches to that scene. No additional action needed.\n\n**`loop` vs `nextScene`:** These are mutually exclusive. Setting `nextScene` auto-disables `loop`. Enabling `loop` while `nextScene` is set returns `LOOP_NEXT_SCENE_CONFLICT` — set `nextScene: null` first.\n\n**Position coordinates:** Use the project's current resolution — full frame is `format.resolution` from Get project details (for example 1920x1080 for `16:9_1080p`).\n\n**Auto-sync:** If the project has auto-sync enabled and is live, changes are automatically pushed to the stream. The response includes `synced: true/false`.\n",
+        "description": "Update layer properties and settings. All fields are optional — send only what you want to change.\n\nSupports three layer types: `video`, `videoPlaylist`, and `audioPlaylist`.\n\n## Settings by Layer Type\n\nNot all settings fields apply to every layer type. Use this table to see what's available:\n\n| Field | video | videoPlaylist | audioPlaylist | Description |\n|-------|:-----:|:-------------:|:-------------:|-------------|\n| `fileId` | ✓ | | | Change the video file (resets playback state) |\n| `volume` | ✓ | ✓ | ✓ | Audio volume (0-10) |\n| `loop` | ✓ | ✓ | ✓ | Loop when playback ends |\n| `shuffle` | | ✓ | ✓ | Enable shuffle/random playback order |\n| `fade` | ✓ | ✓ | | Fade between the videos of a playlist, or at the loop point of a looped video. Picture and sound |\n| `fadeDuration` | ✓ | ✓ | | Length of the fade in seconds: `0.5`, `1`, `1.5` or `2` |\n| `nextScene` | ✓ | ✓ | ✓ | Scene ID to auto-switch to when playback ends |\n| `files` | | ✓ | ✓ | Replace playlist files (max 600) |\n| `showFileName` | | ✓ | ✓ | Display file name overlay |\n| `showProgressBar` | | ✓ | ✓ | Show playback progress bar |\n| `namePosition` | | ✓ | | Position of file name overlay |\n| `adPlaceholder` | | ✓ | | Video placeholder during ad breaks: one video (`fileId`) or a pool of up to 40 (`files`), with optional `shuffle` |\n| `showCoverImage` | | | ✓ | Display album art/cover image |\n| `coverImageSize` | | | ✓ | Cover image size in pixels (30-180) |\n| `textStylePreset` | | ✓ | ✓ | Base style preset for text overlay |\n| `textStyles` | | ✓ | ✓ | Custom text styling (partial updates supported) |\n\nSee the schema below for full field details, types, and constraints.\n\n## Behavior Notes\n\n**Partial updates:** Only send fields you want to change. Existing values are preserved — including nested `textStyles`.\nException: `textStyles.textShadow`, `textStyles.border` and `adPlaceholder` are written as one value, so send the full object; a partial object replaces the whole one. To change only `shuffle`, send the whole object again, including `enabled` and `files`. `adPlaceholder: { enabled: true, shuffle: true }` alone is refused.\n\n**Fade** (`fade`, `fadeDuration`): Off by default. On a video playlist, each video fades out and the next one fades in, picture and sound. The same fade plays when the playlist loops and when it ends. The videos do not overlap, so the playlist keeps its length. During the fade, viewers see the layers behind the playlist, or black. On a `video` layer, the video fades out and back in each time it restarts, so it needs `loop: true`. With `fadeDuration: 1`, the fade-out takes 1 second and the fade-in takes 1 second. `fadeDuration` has an effect only when `fade` is `true`. An `audioPlaylist` layer ignores both fields.\n\n**Changing a video file** (`fileId`): The file must be a video owned by you. Playback state is reset (`isPlaying`, `duration`, etc.).\n\n**Replacing playlist files** (`files`): Updating the `files` array resets all playback state. Behavior depends on whether the layer is currently active:\n- **Active scene (currently playing):** Playback stops immediately. Call the [Play](#tag/playback/POST/projects/{id}/layers/{layerId}/play) endpoint to resume (e.g., `{ \"index\": 0 }` for the first file).\n- **Inactive scene (not currently playing):** Playback will auto-start from the first file when the stream switches to that scene. No additional action needed.\n\n**Ad-break placeholder** (`adPlaceholder`, videoPlaylist only): The placeholder video plays while an ad break runs. Send `fileId` for one video, or `files` for up to 40 videos, each video once. If you send both, `files` wins. Every video must be a video that has finished importing and encoding.\n- One placeholder video plays per ad break, and it loops to fill the break.\n- With `shuffle: false` (the default), the videos play in list order, then start again from the first.\n- With `shuffle: true`, every video plays once per round, in a new random order each round. The first video of a round is never the last video of the round before. Shuffle has an effect only with 3 or more videos. `adPlaceholder.shuffle` is separate from the playlist's own `shuffle`, which sets the order of the main videos.\n- If a placeholder video cannot be played, the next video in the rotation plays in the same ad break (up to 2 more videos). If none of them can be played, the main video continues as it does without a placeholder.\n- If you change the list or its order, or turn `shuffle` on or off with 3 or more videos, the rotation starts again from the first video. Changing the playlist files or ad points does not restart it.\n- In the layer response, `enabled`, `fileId`, `fileName` and `duration` always describe the first video. `files` (`fileId`, `fileName`, `duration` for each video) and `shuffle` appear only for a pool of 2 or more videos.\n\n**`loop` vs `nextScene`:** These are mutually exclusive. Setting `nextScene` auto-disables `loop`. Enabling `loop` while `nextScene` is set returns `LOOP_NEXT_SCENE_CONFLICT` — set `nextScene: null` first.\n\n**Position coordinates:** Use the project's current resolution — full frame is `format.resolution` from Get project details (for example 1920x1080 for `16:9_1080p`).\n\n**Auto-sync:** If the project has auto-sync enabled and is live, changes are automatically pushed to the stream. The response includes `synced: true/false`.\n",
         "operationId": "updateLayer",
         "tags": [
           "Layers"
@@ -4219,6 +4552,28 @@
                           "b": 0,
                           "a": 0.7
                         }
+                      }
+                    }
+                  }
+                },
+                "playlistAdPlaceholderPool": {
+                  "summary": "Video playlist: three placeholder videos in shuffled order",
+                  "value": {
+                    "settings": {
+                      "adPlaceholder": {
+                        "enabled": true,
+                        "files": [
+                          {
+                            "fileId": "507f1f77bcf86cd799439012"
+                          },
+                          {
+                            "fileId": "507f1f77bcf86cd799439013"
+                          },
+                          {
+                            "fileId": "507f1f77bcf86cd799439014"
+                          }
+                        ],
+                        "shuffle": true
                       }
                     }
                   }
@@ -4397,10 +4752,126 @@
         }
       }
     },
+    "/projects/{id}/layers/{layerId}/now-playing": {
+      "get": {
+        "summary": "Now playing in a video playlist",
+        "description": "The item a video playlist layer plays in the running stream, when it started, and what plays next.\n\nIt shows what the live stream plays. If the project has changes you have not synced yet, the live\nstream can still play the earlier version.\n\n**Position:** while the item plays, its position in seconds is\n`startedPlayingFrom + (serverTime - startedPlayingTime)`.\n\n**Limits:**\n- `next` is the planned item. The player skips a file that fails to play.\n- Ad breaks and recoveries reset the clock anchor.\n- The clock is the scheduled position, not proof of playback.\n",
+        "operationId": "getNowPlaying",
+        "tags": [
+          "Layers"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Project ID",
+            "schema": {
+              "type": "string",
+              "example": "507f1f77bcf86cd799439011"
+            }
+          },
+          {
+            "name": "layerId",
+            "in": "path",
+            "required": true,
+            "description": "Layer ID of a video playlist",
+            "schema": {
+              "type": "string",
+              "example": "507f1f77bcf86cd799439022"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current and next item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NowPlayingResponse"
+                },
+                "example": {
+                  "liveId": "507f1f77bcf86cd799439012",
+                  "serverTime": "2026-10-19T12:05:00.000Z",
+                  "sceneActive": true,
+                  "hidden": false,
+                  "loop": true,
+                  "shuffle": false,
+                  "current": {
+                    "playlistItemId": "a1b2c3",
+                    "fileId": "507f1f77bcf86cd799439033",
+                    "name": "Episode 12",
+                    "duration": 1800,
+                    "startedPlayingTime": "2026-10-19T12:00:00.000Z",
+                    "startedPlayingFrom": 0
+                  },
+                  "next": {
+                    "type": "item",
+                    "playlistItemId": "d4e5f6",
+                    "fileId": "507f1f77bcf86cd799439034",
+                    "name": "Episode 13",
+                    "duration": 1750
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The layer is not a video playlist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": true,
+                  "code": "UNSUPPORTED_LAYER_TYPE",
+                  "message": "Now playing is available only for video playlist layers"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "No active stream, or the layer is not in the running stream",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "noActiveStream": {
+                    "summary": "No LIVE or PREPARING stream",
+                    "value": {
+                      "error": true,
+                      "code": "NO_ACTIVE_STREAM",
+                      "message": "No active live stream for this project"
+                    }
+                  },
+                  "layerNotFound": {
+                    "summary": "Layer not in the running stream",
+                    "value": {
+                      "error": true,
+                      "code": "LAYER_NOT_FOUND",
+                      "message": "Layer not found in the running stream"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/projects/{id}/layers": {
       "post": {
         "summary": "Create a layer",
-        "description": "Create a new layer in a specific scene. Supports `video`, `videoPlaylist`, and `audioPlaylist` layer types.\n\n## Quick Start\n```json\n{\n  \"sceneId\": \"507f1f77bcf86cd799439011\",\n  \"type\": \"videoPlaylist\",\n  \"name\": \"My Playlist\",\n  \"settings\": {\n    \"volume\": 10,\n    \"files\": [{ \"fileId\": \"507f1f77bcf86cd799439013\" }]\n  }\n}\n```\n\n`sceneId` and `type` are required. Everything else has sensible defaults — position defaults to centered full-screen, and name defaults based on type.\n\n## Layer Types\n\n| Type | Required settings | Description |\n|------|-------------------|-------------|\n| `video` | `fileId` | Single video file layer |\n| `videoPlaylist` | — | Video playlist with optional ad points and name overlay |\n| `audioPlaylist` | — | Audio playlist with optional cover image |\n\nFor the full list of available settings per type, see the **Settings by Layer Type** table in the [Update Layer](#tag/Layers/operation/updateLayer) endpoint.\n\n## Limits\n- Maximum **800 layers** per project\n- Maximum **600 files** per playlist\n\n## Copy/Paste Workflow\nTo duplicate a layer:\n1. `GET /projects/{id}/layers/{layerId}` — get full layer config\n2. Modify as needed\n3. `POST /projects/{id}/layers` — create with the copied config\n",
+        "description": "Create a new layer in a specific scene. Supports `video`, `videoPlaylist`, and `audioPlaylist` layer types.\n\n## Quick Start\n```json\n{\n  \"sceneId\": \"507f1f77bcf86cd799439011\",\n  \"type\": \"videoPlaylist\",\n  \"name\": \"My Playlist\",\n  \"settings\": {\n    \"volume\": 10,\n    \"files\": [{ \"fileId\": \"507f1f77bcf86cd799439013\" }]\n  }\n}\n```\n\n`sceneId` and `type` are required. Everything else has sensible defaults — position defaults to centered full-screen, and name defaults based on type.\n\n## Layer Types\n\n| Type | Required settings | Description |\n|------|-------------------|-------------|\n| `video` | `fileId` | Single video file layer |\n| `videoPlaylist` | — | Video playlist with optional ad points and name overlay |\n| `audioPlaylist` | — | Audio playlist with optional cover image |\n\nFor the full list of available settings per type, see the **Settings by Layer Type** table in the [Update Layer](#tag/layers/PUT/projects/{id}/layers/{layerId}) endpoint.\n\n## Limits\n- Maximum **800 layers** per project\n- Maximum **600 files** per playlist\n\n## Copy/Paste Workflow\nTo duplicate a layer:\n1. `GET /projects/{id}/layers/{layerId}` — get full layer config\n2. Modify as needed\n3. `POST /projects/{id}/layers` — create with the copied config\n",
         "operationId": "createLayer",
         "tags": [
           "Layers"
@@ -5755,7 +6226,7 @@
     "/projects/{id}/live": {
       "post": {
         "summary": "Go live immediately",
-        "description": "Start a live stream immediately for the specified project.\n\n**Prerequisites:**\n- Project must have at least one streaming destination configured\n- Project cannot be in plugin mode (use web interface for plugin mode)\n- All destination tokens must be valid (re-authenticate expired tokens)\n- Project cannot have an existing active or scheduled stream\n- User must have available concurrent stream capacity\n\n**Metadata Requirements:**\n- YouTube streams require a `title`\n\n**Notes:**\n- This endpoint always starts immediately, ignoring any scheduled date on the project\n- Use the [Schedule Live](#operation/scheduleLive) endpoint for scheduled streams\n",
+        "description": "Start a live stream immediately for the specified project.\n\n**Prerequisites:**\n- Project must have at least one streaming destination configured\n- Project cannot be in plugin mode (use web interface for plugin mode)\n- All destination tokens must be valid (re-authenticate expired tokens)\n- Project cannot have an existing active or scheduled stream\n- User must have available concurrent stream capacity\n\n**Metadata Requirements:**\n- YouTube streams require a `title`\n\n**Notes:**\n- This endpoint always starts immediately, ignoring any scheduled date on the project\n- Use the [Schedule Live](#tag/live/POST/projects/{id}/schedule) endpoint for scheduled streams\n",
         "operationId": "goLive",
         "tags": [
           "Live"
@@ -5907,7 +6378,7 @@
       },
       "delete": {
         "summary": "Stop an active stream",
-        "description": "Stop an active live stream for the specified project.\n\nOnly streams with status LIVE or PREPARING can be stopped.\nUse [Cancel Scheduled Stream](#operation/cancelLive) to cancel scheduled streams.\n\n**After stopping:**\nThe `liveId` returned in the response can be used with the [Broadcast History](#operation/getProjectHistory) endpoint to retrieve analytics and details about the past broadcast.\n",
+        "description": "Stop an active live stream for the specified project.\n\nOnly streams with status LIVE or PREPARING can be stopped.\nUse [Cancel Scheduled Stream](#tag/live/DELETE/lives/{id}) to cancel scheduled streams.\n\n**After stopping:**\nThe `liveId` returned in the response can be used with the [Broadcast History](#tag/projects/GET/projects/{id}/history) endpoint to retrieve analytics and details about the past broadcast.\n",
         "operationId": "stopLive",
         "tags": [
           "Live"
@@ -5984,6 +6455,306 @@
                   "error": true,
                   "code": "PLATFORM_ERROR",
                   "message": "Failed to stop stream on platform"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{id}/live/soft-restart": {
+      "post": {
+        "summary": "Soft restart a stream",
+        "description": "Quick reload of your stream. Viewers see a one-second blink, then everything continues from the\nprevious position. Your live stream stays connected. Use it when something in your stream looks stuck\nor frozen.\n\n**Limits:** one soft restart per stream every 30 seconds, and none within 3 minutes after a hard restart.\nSee [Restarting a Stream](#description/restarting-a-stream) for the recommended usage.\n\nA 200 means the reload has started.\n",
+        "operationId": "softRestartLive",
+        "tags": [
+          "Live"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Project ID",
+            "schema": {
+              "type": "string",
+              "example": "507f1f77bcf86cd799439011"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Restart sent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartResponse"
+                },
+                "example": {
+                  "mode": "soft",
+                  "liveId": "507f1f77bcf86cd799439012",
+                  "restartedAt": "2026-10-19T10:00:00.000Z",
+                  "nextAllowedAt": "2026-10-19T10:00:30.000Z"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "No LIVE or PREPARING stream for this project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": true,
+                  "code": "NO_ACTIVE_STREAM",
+                  "message": "No active live stream for this project"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The restart cannot run now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "streamNotResponding": {
+                    "summary": "The stream does not respond to a soft restart",
+                    "value": {
+                      "error": true,
+                      "code": "STREAM_NOT_RESPONDING",
+                      "message": "The stream does not respond to a soft restart. Use a hard restart."
+                    }
+                  },
+                  "restartInProgress": {
+                    "summary": "A restart is already in progress",
+                    "value": {
+                      "error": true,
+                      "code": "RESTART_IN_PROGRESS",
+                      "message": "A restart of this stream is already in progress"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Restart cooldown or limit (`RESTART_COOLDOWN`, `RESTART_LIMIT`), or the account rate limit\n(`RATE_LIMITED`). Restart errors carry a `Retry-After` header.\n",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds until the call can succeed (restart errors only)"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartError"
+                },
+                "examples": {
+                  "cooldown": {
+                    "summary": "Soft restart cooldown, or a hard restart less than 3 minutes ago",
+                    "value": {
+                      "error": true,
+                      "code": "RESTART_COOLDOWN",
+                      "message": "The stream had a hard restart less than 3 minutes ago",
+                      "retryAfterSeconds": 150,
+                      "lastRestartAt": "2026-10-19T09:58:30.000Z"
+                    }
+                  },
+                  "rateLimited": {
+                    "summary": "Account rate limit",
+                    "value": {
+                      "error": true,
+                      "code": "RATE_LIMITED",
+                      "message": "Too many requests. Please slow down."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The restart failed and nothing changed, or its result is unknown",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "platformError": {
+                    "summary": "Rejected; nothing changed",
+                    "value": {
+                      "error": true,
+                      "code": "PLATFORM_ERROR",
+                      "message": "The restart failed. Nothing changed, so you can try again."
+                    }
+                  },
+                  "resultUnknown": {
+                    "summary": "The restart may have been sent",
+                    "value": {
+                      "error": true,
+                      "code": "RESULT_UNKNOWN",
+                      "message": "The restart may have been sent. Check the stream before retrying"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{id}/live/hard-restart": {
+      "post": {
+        "summary": "Hard restart a stream",
+        "description": "Restarts the stream, usually on a new server, with a 10-30 second gap. Your live stream link stays the\nsame, and the stream continues from the previous position. Use it when a soft restart did not help.\n\n**Limits:** one hard restart per stream every 5 minutes, and at most 4 in any 60 minutes (rolling).\nSee [Restarting a Stream](#description/restarting-a-stream) for the recommended usage.\n\nA 200 means the restart has started, not that the stream is playing again. Check the stream after a\nminute or two.\n",
+        "operationId": "hardRestartLive",
+        "tags": [
+          "Live"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Project ID",
+            "schema": {
+              "type": "string",
+              "example": "507f1f77bcf86cd799439011"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Restart sent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartResponse"
+                },
+                "example": {
+                  "mode": "hard",
+                  "liveId": "507f1f77bcf86cd799439012",
+                  "restartedAt": "2026-10-19T10:00:00.000Z",
+                  "nextAllowedAt": "2026-10-19T10:05:00.000Z"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "No LIVE or PREPARING stream for this project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": true,
+                  "code": "NO_ACTIVE_STREAM",
+                  "message": "No active live stream for this project"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The restart cannot run now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": true,
+                  "code": "RESTART_IN_PROGRESS",
+                  "message": "A restart of this stream is already in progress"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Restart cooldown or limit (`RESTART_COOLDOWN`, `RESTART_LIMIT`), or the account rate limit\n(`RATE_LIMITED`). Restart errors carry a `Retry-After` header.\n",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds until the call can succeed (restart errors only)"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartError"
+                },
+                "examples": {
+                  "cooldown": {
+                    "summary": "Restarted less than 5 minutes ago, or result unknown",
+                    "value": {
+                      "error": true,
+                      "code": "RESTART_COOLDOWN",
+                      "message": "The stream was restarted less than 5 minutes ago",
+                      "retryAfterSeconds": 240,
+                      "lastRestartAt": "2026-10-19T10:00:00.000Z"
+                    }
+                  },
+                  "limit": {
+                    "summary": "4 hard restarts in the last 60 minutes",
+                    "value": {
+                      "error": true,
+                      "code": "RESTART_LIMIT",
+                      "message": "This stream had 4 hard restarts in the last hour",
+                      "retryAfterSeconds": 1800
+                    }
+                  },
+                  "rateLimited": {
+                    "summary": "Account rate limit",
+                    "value": {
+                      "error": true,
+                      "code": "RATE_LIMITED",
+                      "message": "Too many requests. Please slow down."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The restart failed and nothing changed, or its result is unknown",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "platformError": {
+                    "summary": "Rejected; nothing changed",
+                    "value": {
+                      "error": true,
+                      "code": "PLATFORM_ERROR",
+                      "message": "The restart failed. Nothing changed, so you can try again."
+                    }
+                  },
+                  "resultUnknown": {
+                    "summary": "The restart may have been sent",
+                    "value": {
+                      "error": true,
+                      "code": "RESULT_UNKNOWN",
+                      "message": "The restart may have been sent. Check the stream before retrying"
+                    }
+                  }
                 }
               }
             }
@@ -6360,7 +7131,7 @@
     "/lives/{id}": {
       "delete": {
         "summary": "Cancel a scheduled stream",
-        "description": "Cancel a scheduled live stream.\n\nOnly streams with status SCHEDULED can be cancelled.\nUse [Stop Active Stream](#operation/stopLive) to stop active (LIVE/PREPARING) streams.\n",
+        "description": "Cancel a scheduled live stream.\n\nOnly streams with status SCHEDULED can be cancelled.\nUse [Stop Active Stream](#tag/live/DELETE/projects/{id}/live) to stop active (LIVE/PREPARING) streams.\n",
         "operationId": "cancelLive",
         "tags": [
           "Live"
@@ -8542,17 +9313,55 @@
                             "type": "string",
                             "nullable": true
                           },
+                          "fade": {
+                            "type": "boolean",
+                            "default": false,
+                            "description": "true makes each video fade out and the next one fade in, picture and sound. The videos do not overlap, so the playlist keeps its length."
+                          },
+                          "fadeDuration": {
+                            "type": "number",
+                            "enum": [
+                              0.5,
+                              1,
+                              1.5,
+                              2
+                            ],
+                            "default": 1,
+                            "description": "Length of the fade in seconds. The fade-out and the fade-in each take this long. It has an effect only when `fade` is `true`."
+                          },
                           "adPlaceholder": {
                             "type": "object",
                             "nullable": true,
-                            "description": "Ad placeholder video shown during ad breaks",
+                            "description": "Ad placeholder video shown during ad breaks. Send `fileId` for one video or `files` for up to 40 videos; if you send both, `files` wins.\n",
                             "properties": {
                               "enabled": {
                                 "type": "boolean"
                               },
                               "fileId": {
                                 "type": "string",
-                                "description": "Video file ID (required when enabled)"
+                                "description": "Video file ID. Required when enabled, unless you send `files`. Ignored when you send `files`."
+                              },
+                              "files": {
+                                "type": "array",
+                                "maxItems": 40,
+                                "description": "Several placeholder videos, each video once. One video plays per ad break and loops to fill it.",
+                                "items": {
+                                  "type": "object",
+                                  "required": [
+                                    "fileId"
+                                  ],
+                                  "properties": {
+                                    "fileId": {
+                                      "type": "string",
+                                      "description": "Video file ID"
+                                    }
+                                  }
+                                }
+                              },
+                              "shuffle": {
+                                "type": "boolean",
+                                "default": false,
+                                "description": "false plays the videos in list order. true plays every video once per round, in a new random order each round. It has an effect only with 3 or more videos."
                               }
                             }
                           }
@@ -8714,7 +9523,7 @@
     },
     {
       "name": "Guide: MCP Server for AI Agents",
-      "description": "An AI agent can operate LiveReacting directly, without anyone writing HTTP calls. Point\nClaude Code, Codex, Cursor or any other MCP client at our server, paste your API key, and\nask for what you want in words.\n\n```\nhttps://mcp.livereacting.com/mcp\n```\n\nStreamable HTTP, stateless, authenticated with the same `lr_` API key documented above.\nOne credential works on both surfaces.\n\nThe full reference, with every tool, input, response field, limit and error code, is at\n[developers.livereacting.com/mcp](https://developers.livereacting.com/mcp/).\n\n> **Included with every paid plan**, exactly like the REST API. A Free account gets\n> `403 API_ACCESS_REQUIRES_PAID_PLAN` on every call, and the error text tells your agent\n> what to do about it.\n\n---\n\n## Connecting\n\n**Claude Code**\n\n```bash\nclaude mcp add --transport http livereacting https://mcp.livereacting.com/mcp \\\n  --header \"Authorization: Bearer lr_your_api_key_here\"\n```\n\n**Codex CLI** — in `~/.codex/config.toml`:\n\n```toml\n[mcp_servers.livereacting]\nurl = \"https://mcp.livereacting.com/mcp\"\nbearer_token_env_var = \"LIVEREACTING_API_KEY\"\n```\n\n**Cursor, Gemini CLI, Zed, Goose** — add an HTTP MCP server with the URL above and an\n`Authorization: Bearer lr_…` header.\n\n**VS Code (GitHub Copilot)** — same, but use an `inputs` prompt so the key is not stored\nin the repository.\n\nSetup blocks for every supported client, and the compatibility table with test dates, are\nin the [livereacting-mcp repository](https://github.com/LiveReacting/livereacting-mcp).\n\n**ChatGPT is not supported yet.** Its connectors accept OAuth or nothing, and never a\npasted key. OAuth is on the roadmap.\n\n**Protocol revisions:** `2024-10-07` through `2025-11-25`.\n\n---\n\n## What the agent gets\n\n30 tools in five groups, all prefixed `livereacting_`.\n\n| Group | Tools |\n|---|---|\n| `account` | `list_destinations`, `validate_destinations` |\n| `editor` | `list_projects`, `get_project`, `create_project`, `update_project`, `get_scenes`, `manage_scene`, `activate_scene`, `create_scene_with_playlist`, `add_layer`, `get_layer`, `set_playlist` |\n| `streams` | `start_stream`, `stop_stream`, `get_stream_status`, `schedule_stream`, `cancel_schedules`, `sync_stream`, `list_broadcasts` |\n| `media` | `list_media`, `get_media_file`, `upload_file`, `complete_upload`, `import_media`, `import_from_url`, `get_import_status`, `encode_media`, `get_encode_status` |\n| `analytics` | `get_stream_analytics` |\n\n**Narrow the list with query parameters** when an agent does not need everything. No\nclient support is needed — these are just parts of the URL:\n\n```\nhttps://mcp.livereacting.com/mcp?toolsets=streams,media\nhttps://mcp.livereacting.com/mcp?read_only=1\n```\n\n`read_only=1` removes every tool that can change anything, which is what you want for a\nmonitoring agent you do not want touching a live broadcast.\n\n---\n\n## Two journeys the tools walk end to end\n\nThese are what we demonstrate, not the limit of what works. Every stream tool operates on\nany project, whatever its content.\n\n**A 24/7 looping channel.** `list_destinations`, then `validate_destinations`, then\n`list_media` or `import_media` and poll, then `create_project` with `destinationIds`,\n`duration: { manual: true }` and `autoSynch: true`, then `create_scene_with_playlist`,\nthen `start_stream`, then poll `get_stream_status` until it reports `LIVE`.\n\n**A scheduled pre-recorded stream.** The same media preparation, then `create_project`\nwith a planned duration, then `create_scene_with_playlist` with looping off, then\n`schedule_stream` with ISO dates, then poll `get_stream_status`.\n\nScheduled dates must be between 3 minutes and 28 days ahead, and multiple dates require a\nfixed duration. If schedules already exist, cancel them first — `schedule_stream` returns\n`ACTIVE_SCHEDULES_EXIST` and names the tool to call.\n\n---\n\n## Limits an agent must not talk around\n\n- **Authoring covers video and audio playlists only.** Text, image and interactive layers\n  are readable but can only be built in the\n  [LiveReacting Studio](https://studio.livereacting.com).\n- **Operating is not limited that way.** A stream whose overlays were built in the Studio\n  can still be started, stopped, scheduled, synced and monitored through MCP. The line is\n  author versus operate.\n- **Uploading a local file needs a shell or HTTP client.** `upload_file` returns signed part URLs and ready curl commands; the agent sends the bytes itself, then calls `complete_upload`.\n- **Every plan has a maximum stream length.** A stream stops when it reaches it, even\n  with a manual duration. A 24/7 channel needs a plan without a length limit, such as the 24/7 plan.\n- **A Facebook-only 24/7 channel is not possible.** Facebook-only streams get a fixed\n  8-hour maximum.\n- **Thumbnails and live announcements are unsupported.**\n- **Playlist analytics is available on request.** YouTube analytics is included with every\n  paid plan. Ask hello@livereacting.com for playlist analytics.\n\n---\n\n## Behaviour worth knowing before it surprises you\n\n**`set_playlist` replaces the whole playlist.** It is not an append, and it resets the\nplayback position. To add one video, read the layer, change the complete list, write the\ncomplete list back. The tool reports when a write shrinks the playlist, but it still does\nwhat it was asked.\n\n**Starting and stopping a stream is not idempotent.** After a timeout, call\n`get_stream_status` rather than retrying. `PREPARING` or `LIVE` means the start worked;\n`OFFLINE` means it did not. A retry can start a second attempt.\n\n---\n\n## Rate limits\n\n**150 requests per minute per account**, the same number as the REST API. The two surfaces\nare counted separately rather than sharing one budget; treat that as an implementation\ndetail rather than a promise. A 429 states the limit and how long to wait, because the\nmodel is the one reading it.\n\nThe polling tools each document a minimum interval. An agent that polls tighter spends its\nown budget and rate-limits the rest of its work.\n"
+      "description": "An AI agent can operate LiveReacting directly, without anyone writing HTTP calls. Point\nClaude Code, Codex, Cursor or any other MCP client at our server, paste your API key, and\nask for what you want in words.\n\n```\nhttps://mcp.livereacting.com/mcp\n```\n\nStreamable HTTP, stateless, authenticated with the same `lr_` API key documented above.\nOne credential works on both surfaces.\n\nThe full reference, with every tool, input, response field, limit and error code, is at\n[developers.livereacting.com/mcp](https://developers.livereacting.com/mcp/).\n\n> **Included with every paid plan**, exactly like the REST API. A Free account gets\n> `403 API_ACCESS_REQUIRES_PAID_PLAN` on every call, and the error text tells your agent\n> what to do about it.\n\n---\n\n## Connecting\n\n**Claude Code**\n\n```bash\nclaude mcp add --transport http livereacting https://mcp.livereacting.com/mcp \\\n  --header \"Authorization: Bearer lr_your_api_key_here\"\n```\n\n**Codex CLI** — in `~/.codex/config.toml`:\n\n```toml\n[mcp_servers.livereacting]\nurl = \"https://mcp.livereacting.com/mcp\"\nbearer_token_env_var = \"LIVEREACTING_API_KEY\"\n```\n\n**Cursor, Gemini CLI, Zed, Goose** — add an HTTP MCP server with the URL above and an\n`Authorization: Bearer lr_…` header.\n\n**VS Code (GitHub Copilot)** — same, but use an `inputs` prompt so the key is not stored\nin the repository.\n\nSetup blocks for every supported client, and the compatibility table with test dates, are\nin the [livereacting-mcp repository](https://github.com/LiveReacting/livereacting-mcp).\n\n**ChatGPT** users open the\n[LiveReacting plugin page](https://chatgpt.com/plugins/plugin_asdk_app_6abbfaf2da708191bcbf683951ca32ff)\nin ChatGPT, click **Install plugin** and sign in with their LiveReacting account. Then they\ntype `@LiveReacting` in a chat. See [livereacting.com/chatgpt](https://www.livereacting.com/chatgpt).\n\n**Protocol revisions:** `2024-10-07` through `2025-11-25`.\n\n---\n\n## What the agent gets\n\n30 tools in five groups, all prefixed `livereacting_`.\n\n| Group | Tools |\n|---|---|\n| `account` | `list_destinations`, `validate_destinations` |\n| `editor` | `list_projects`, `get_project`, `create_project`, `update_project`, `get_scenes`, `manage_scene`, `activate_scene`, `create_scene_with_playlist`, `add_layer`, `get_layer`, `set_playlist` |\n| `streams` | `start_stream`, `stop_stream`, `get_stream_status`, `schedule_stream`, `cancel_schedules`, `sync_stream`, `list_broadcasts` |\n| `media` | `list_media`, `get_media_file`, `upload_file`, `complete_upload`, `import_media`, `import_from_url`, `get_import_status`, `encode_media`, `get_encode_status` |\n| `analytics` | `get_stream_analytics` |\n\n**Narrow the list with query parameters** when an agent does not need everything. No\nclient support is needed — these are just parts of the URL:\n\n```\nhttps://mcp.livereacting.com/mcp?toolsets=streams,media\nhttps://mcp.livereacting.com/mcp?read_only=1\n```\n\n`read_only=1` removes every tool that can change anything, which is what you want for a\nmonitoring agent you do not want touching a live broadcast.\n\n---\n\n## Two journeys the tools walk end to end\n\nThese are what we demonstrate, not the limit of what works. Every stream tool operates on\nany project, whatever its content.\n\n**A 24/7 looping channel.** `list_destinations`, then `validate_destinations`, then\n`list_media` or `import_media` and poll, then `create_project` with `destinationIds`,\n`duration: { manual: true }` and `autoSynch: true`, then `create_scene_with_playlist`,\nthen `start_stream`, then poll `get_stream_status` until it reports `LIVE`.\n\n**A scheduled pre-recorded stream.** The same media preparation, then `create_project`\nwith a planned duration, then `create_scene_with_playlist` with looping off, then\n`schedule_stream` with ISO dates, then poll `get_stream_status`.\n\nScheduled dates must be between 3 minutes and 28 days ahead, and multiple dates require a\nfixed duration. If schedules already exist, cancel them first — `schedule_stream` returns\n`ACTIVE_SCHEDULES_EXIST` and names the tool to call.\n\n---\n\n## Limits an agent must not talk around\n\n- **Authoring covers video and audio playlists only.** Text, image and interactive layers\n  are readable but can only be built in the\n  [LiveReacting Studio](https://studio.livereacting.com).\n- **Operating is not limited that way.** A stream whose overlays were built in the Studio\n  can still be started, stopped, scheduled, synced and monitored through MCP. The line is\n  author versus operate.\n- **Uploading a local file needs a shell or HTTP client.** `upload_file` returns signed part URLs and ready curl commands; the agent sends the bytes itself, then calls `complete_upload`.\n- **Every plan has a maximum stream length.** A stream stops when it reaches it, even\n  with a manual duration. A 24/7 channel needs a plan without a length limit, such as the 24/7 plan.\n- **A Facebook-only 24/7 channel is not possible.** Facebook-only streams get a fixed\n  8-hour maximum.\n- **Thumbnails and live announcements are unsupported.**\n- **Playlist analytics is available on request.** YouTube analytics is included with every\n  paid plan. Ask hello@livereacting.com for playlist analytics.\n\n---\n\n## Behaviour worth knowing before it surprises you\n\n**`set_playlist` replaces the whole playlist.** It is not an append, and it resets the\nplayback position. To add one video, read the layer, change the complete list, write the\ncomplete list back. The tool reports when a write shrinks the playlist, but it still does\nwhat it was asked.\n\n**Starting and stopping a stream is not idempotent.** After a timeout, call\n`get_stream_status` rather than retrying. `PREPARING` or `LIVE` means the start worked;\n`OFFLINE` means it did not. A retry can start a second attempt.\n\n---\n\n## Rate limits\n\n**150 requests per minute per account**, the same number as the REST API. The two surfaces\nare counted separately rather than sharing one budget; treat that as an implementation\ndetail rather than a promise. A 429 states the limit and how long to wait, because the\nmodel is the one reading it.\n\nThe polling tools each document a minimum interval. An agent that polls tighter spends its\nown budget and rate-limits the rest of its work.\n"
     },
     {
       "name": "Guide: 24/7 Stream with Daily Content Rotation",
