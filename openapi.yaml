@@ -192,6 +192,7 @@ info:
 
     | Date | Change |
     |---|---|
+    | 2026-11 | Crossfade between the songs of an audio playlist (`crossfade`, `crossfadeDuration`). See [Update a layer](#tag/layers/PUT/projects/{id}/layers/{layerId}). |
     | 2026-11 | Fade between the videos of a video playlist, and at the loop point of a looped video layer (`fade`, `fadeDuration`). See [Update a layer](#tag/layers/PUT/projects/{id}/layers/{layerId}). |
     | 2026-11 | Ad-break placeholder pool and shuffle for video playlists (`adPlaceholder.files`, `adPlaceholder.shuffle`). See [Update a layer](#tag/layers/PUT/projects/{id}/layers/{layerId}). |
     | 2026-10 | New: [Soft restart](#tag/live/POST/projects/{id}/live/soft-restart), [Hard restart](#tag/live/POST/projects/{id}/live/hard-restart) and [Now playing](#tag/layers/GET/projects/{id}/layers/{layerId}/now-playing) endpoints. [Get project details](#tag/projects/GET/projects/{id}) returns `lastSoftRestartAt` and `lastHardRestartAt`. |
@@ -1130,6 +1131,15 @@ components:
                   type: boolean
                   description: Enable shuffle/random playback order
                   default: false
+                crossfade:
+                  type: boolean
+                  default: false
+                  description: true makes the next song start while the last seconds of the current one still play. The two songs overlap, so one loop of the playlist gets shorter by the crossfade at each change.
+                crossfadeDuration:
+                  type: number
+                  enum: [1, 2, 3, 5, 8, 10]
+                  default: 3
+                  description: Length of the crossfade in seconds. It has an effect only when `crossfade` is `true`.
                 textStylePreset:
                   type: string
                   enum: [preset_simple, glassmorphism, gradient_modern, professional, preset1, neon_glow, elegant_serif, dark_contrast, retro_80s, preset6, preset5, preset4, sport_dynamic]
@@ -1163,6 +1173,8 @@ components:
           showCoverImage: true
           coverImageSize: 100
           shuffle: false
+          crossfade: false
+          crossfadeDuration: 3
           files:
             - playlistItemId: "file_1706123456789_0"
               fileId: "507f1f77bcf86cd799439012"
@@ -1353,6 +1365,13 @@ components:
               type: number
               enum: [0.5, 1, 1.5, 2]
               description: Length of the fade in seconds (videoPlaylist & video). The fade-out and the fade-in each take this long. It has an effect only when `fade` is `true`. A layer that never had the setting has `1`. Ignored for audioPlaylist.
+            crossfade:
+              type: boolean
+              description: Crossfade (audioPlaylist only). true makes the next song start while the last seconds of the current one still play. The two songs overlap, so one loop of the playlist gets shorter by the crossfade at each change. A layer that never had the setting has `false`. Ignored for videoPlaylist and video.
+            crossfadeDuration:
+              type: number
+              enum: [1, 2, 3, 5, 8, 10]
+              description: Length of the crossfade in seconds (audioPlaylist only). It has an effect only when `crossfade` is `true`. A layer that never had the setting has `3`. Ignored for videoPlaylist and video.
             adPlaceholder:
               nullable: true
               description: |
@@ -3448,6 +3467,8 @@ paths:
         | `shuffle` | | ✓ | ✓ | Enable shuffle/random playback order |
         | `fade` | ✓ | ✓ | | Fade between the videos of a playlist, or at the loop point of a looped video. Picture and sound |
         | `fadeDuration` | ✓ | ✓ | | Length of the fade in seconds: `0.5`, `1`, `1.5` or `2` |
+        | `crossfade` | | | ✓ | Crossfade between the songs of the playlist |
+        | `crossfadeDuration` | | | ✓ | Length of the crossfade in seconds: `1`, `2`, `3`, `5`, `8` or `10` |
         | `nextScene` | ✓ | ✓ | ✓ | Scene ID to auto-switch to when playback ends |
         | `files` | | ✓ | ✓ | Replace playlist files (max 600) |
         | `showFileName` | | ✓ | ✓ | Display file name overlay |
@@ -3467,6 +3488,8 @@ paths:
         Exception: `textStyles.textShadow`, `textStyles.border` and `adPlaceholder` are written as one value, so send the full object; a partial object replaces the whole one. To change only `shuffle`, send the whole object again, including `enabled` and `files`. `adPlaceholder: { enabled: true, shuffle: true }` alone is refused.
 
         **Fade** (`fade`, `fadeDuration`): Off by default. On a video playlist, each video fades out and the next one fades in, picture and sound. The same fade plays when the playlist loops and when it ends. The videos do not overlap, so the playlist keeps its length. During the fade, viewers see the layers behind the playlist, or black. On a `video` layer, the video fades out and back in each time it restarts, so it needs `loop: true`. With `fadeDuration: 1`, the fade-out takes 1 second and the fade-in takes 1 second. `fadeDuration` has an effect only when `fade` is `true`. An `audioPlaylist` layer ignores both fields.
+
+        **Crossfade** (`crossfade`, `crossfadeDuration`): Off by default. On an audio playlist, the next song starts while the last seconds of the current one still play. The two songs overlap for `crossfadeDuration` seconds, so one loop of the playlist gets shorter by that time at each change. A jump to another song also crossfades. There is no crossfade for a playlist with one song, for a song shorter than two crossfades (it changes at once), for the last song of a playlist without loop, and for a stop. `crossfadeDuration` has an effect only when `crossfade` is `true`. A `videoPlaylist` or `video` layer ignores both fields.
 
         **Changing a video file** (`fileId`): The file must be a video owned by you. Playback state is reset (`isPlaying`, `duration`, etc.).
 
