@@ -25,7 +25,7 @@ Every request sends a LiveReacting API key as a bearer token:
 Authorization: Bearer lr_your_api_key
 ```
 
-API access is included with every paid LiveReacting plan. Create a key in the
+API access is included with every LiveReacting plan, the Free plan too. Create a key in the
 [Developer section](https://studio.livereacting.com/developer) of the LiveReacting Studio.
 
 ## Rate limits

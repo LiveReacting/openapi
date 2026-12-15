@@ -4,7 +4,7 @@ info:
   description: |
     API for programmatic access to LiveReacting functionality.
 
-    > **Included with every paid plan.** Accounts on the Free plan cannot use the API. For support, contact us at [hello@livereacting.com](mailto:hello@livereacting.com).
+    > **Included with every plan, the Free plan too.** On the Free plan, streams follow the Free plan limits. For support, contact us at [hello@livereacting.com](mailto:hello@livereacting.com).
 
     ## Authentication
 
@@ -18,10 +18,17 @@ info:
 
     ### Who can use the API
 
-    API access is included with **every paid plan**. Accounts on the Free plan cannot create a key, and a
-    key that already exists returns `403 API_ACCESS_REQUIRES_PAID_PLAN` on every request. Entitlement is
-    checked per request, so a downgrade or a lapsed subscription takes effect immediately rather than at
-    key rotation.
+    API access is included with **every plan, the Free plan too**. On the Free plan a stream follows the
+    same limits as in the LiveReacting Studio: one channel on YouTube, Facebook or Twitch, 720p at 30 FPS,
+    and the stream starts now (no scheduling, no custom RTMP, HLS or SRT, no second destination). A Free
+    account gets 24 streaming hours in its first 7 days, then 3 streams of 30 minutes a month, and the video
+    shows LiveReacting branding. Files come from an upload: importing from Google Drive, Dropbox, YouTube or
+    a link needs an active subscription (`403 FEATURE_NOT_AVAILABLE`). A request outside these limits returns
+    `403 LIMIT_REACHED` with a message that names the limit.
+
+    An account whose subscription is paused cannot use the API: a key returns
+    `403 API_ACCESS_REQUIRES_PAID_PLAN` on every request until the subscription runs again. Entitlement is
+    checked per request, so a plan change takes effect immediately rather than at key rotation.
 
     ## Rate Limiting
 
@@ -120,6 +127,111 @@ info:
     - Ad breaks and recoveries reset the clock anchor (`startedPlayingTime` and `startedPlayingFrom`).
     - The clock is the scheduled position, not proof of playback.
 
+    ## Title cards (On-screen titles)
+
+    Title cards are the animated on-screen titles of a playlist. In the Studio, turn on **On-screen titles**, click **Customize ›** and pick **Title cards**. They follow the playlist by themselves, 24/7:
+
+    - **You're watching**: the video on air (**Now playing** on an audio playlist).
+    - **Up next**: the next video with a countdown, and an optional **Followed by** line with the video after it.
+    - **Coming up**: a board with the video on air and the next videos, with when each one starts ("in 12 min").
+
+    The other kind of on-screen title is the **Simple title**: a text box that stays on screen. Every example below uses [Update a layer](#tag/layers/PUT/projects/{id}/layers/{layerId}) (`PUT /projects/{id}/layers/{layerId}`).
+
+    **Tip:** pick the look in the Studio first, for example on a test project, so you can see it. Then read the layer with `GET /projects/{id}/layers/{layerId}` and send `showFileName: true` with the same `textStylePreset`, `textStyles`, `namePosition` and `graphics` to your other layers. `graphics.logo` from `GET` is ignored on write: to copy the logo too, set `graphics.logoFileId` to `graphics.logo.fileId` (when `graphics.logo` is not `null`).
+
+    ### 1. Find the layer
+
+    `GET /projects/{id}/scenes` (or `GET /projects/{id}?include=scenes`) lists every scene and its layers. Use the `id` of each layer whose `type` is `videoPlaylist` (or `audioPlaylist`, or `video` for a single video). If a project has the playlist in more than one scene, update the layer in every scene.
+
+    ### 2. Turn title cards on
+
+    Send `showFileName: true` and a title card style in `textStylePreset` (the `tv_*` ids, see **Styles** below). `namePosition` sets the corner (`bottom left`, `top left`, `bottom right`, `top right`, `center top` or `center bottom`). `graphics` sets when the cards show and what they say. Every key is optional, and you can leave out `graphics` to use the defaults; a key you do not send keeps its current value.
+
+    ```json
+    {
+      "settings": {
+        "showFileName": true,
+        "textStylePreset": "tv_tab_plate",
+        "namePosition": "bottom left",
+        "graphics": {
+          "mode": "scheduled",
+          "atStart": true,
+          "everyMinutes": 5,
+          "afterAdBreak": true,
+          "beforeEnd": true,
+          "beforeEndSeconds": 15,
+          "showFollowedBy": true,
+          "board": true,
+          "boardEveryMinutes": 10,
+          "showTimes": true,
+          "size": "medium",
+          "labels": {
+            "now": "You're watching",
+            "next": "Up next"
+          }
+        }
+      }
+    }
+    ```
+
+    This is the Studio's default schedule: "You're watching" when a video starts and every 5 minutes, "Up next" in the last 15 seconds, and the "Coming up" board every 10 minutes. `showTimes` adds the length of the next video to "Up next" ("52 min long") and the time left to a repeat of "You're watching" ("12 min left"). Each card shows the item's `name` from `files` (underscores show as spaces; the default is the file name without its extension). `splitTitle: true` shows the part before " - " as a small line over the title ("Show - Episode"). `language` (default `en`) translates the labels you did not set (`now`, `next`, `after`, `board`) and the time phrases; an empty label (`""`) restores the default text.
+
+    For the logo, send `logoFileId` (an image in your file library) or `logoDestinationId` (the picture of a connected YouTube, Twitch, Facebook or Instagram channel from `GET /destinations`), not both. `logoDestinationId` copies the picture into your library (at most 10 copies a minute per account), so for many playlists reuse one `logoFileId`. `logoFileId: null` removes the logo.
+
+    `TitleCardsInput` on Update a layer lists the accepted keys and ranges, and `GET` returns every key with its current value or default.
+
+    ### 3. Change one thing later
+
+    Only the keys you send change. For example:
+
+    - Another style: `{ "settings": { "textStylePreset": "tv_headline" } }`. A new style also sets the colours, font and edge distance of that style. To keep your own, send `textStyles` in the same call.
+    - Your own colours and font: `{ "settings": { "textStyles": { "accentColor": "#E50914", "fontFamily": "Roboto Condensed" } } }`. `accentColor` is the label block ("You're watching"), `accentColor2` the "Up next" and "Followed by" blocks.
+    - Keep "You're watching" on screen all the time: `{ "settings": { "graphics": { "mode": "always" } } }`
+    - No "Coming up" board: `{ "settings": { "graphics": { "board": false } } }`
+    - Titles off: `{ "settings": { "showFileName": false } }`
+
+    ### After ad breaks
+
+    With `afterAdBreak: true` (the default in `scheduled` mode), "You're watching" shows again when the video continues after an ad point (`adPoints` on the items of `files`). With an ad placeholder (`adPlaceholder`), the card shows about 1 second after the video continues. Without one, it shows after the ad point's `duration`. `afterAdBreak` does not apply when `mode` is `always`.
+
+    Ad points are set per video, in `adPoints` on the items of `settings.files`: `{ "fileId": "...", "adPoints": [{ "timestamp": 600, "duration": 30 }] }`. `timestamp` is the start in seconds from the start of the video; `duration` is 5 to 120 seconds; an ad point must end before the video ends, and ad points must not overlap. Sending `files` replaces the whole playlist: send every item with its `name`, `adPoints` and `unannounced`, or they are lost (with `keepPlayback: true`, a kept item sent without `name` keeps its name). By default, on the active scene of a running stream, playback then starts again from the first item: to continue from another video, call [Play](#tag/playback/POST/projects/{id}/layers/{layerId}/play) with its `index`, `fileId` or `playlistItemId`. Such a write gives every item a new `playlistItemId`: resume by `index`, or take the new ids from the response. To keep the video on air playing, send `keepPlayback: true` with each item and its `playlistItemId` (see [Update a layer](#tag/layers/PUT/projects/{id}/layers/{layerId})), or set ad points in LiveReacting Studio (**Manage Ad Slots** in the menu of each video).
+
+    Ad breaks fire only when the stream goes to a YouTube channel connected through LiveReacting (OAuth), or when in-band ad markers are on (SCTE-35 on HLS or SRT, or native RTMP markers). A stream to a custom RTMP key with neither cannot trigger YouTube ad breaks.
+
+    ### Hide the title of an ad clip or a promo
+
+    For an ad clip, a promo or an ident inside the `files` of a video playlist (not the `adPlaceholder`), set `unannounced: true` on that item. No card shows while it plays, and "Up next", "Followed by" and the "Coming up" board skip it (its length still counts in the board times). By default, sending `files` replaces the playlist and starts playback again from the first item on the active scene (call `POST /projects/{id}/layers/{layerId}/play` with the `index` of another video to continue from it). On a live 24/7 stream, send `keepPlayback: true` with each item and its `playlistItemId` (see [Update a layer](#tag/layers/PUT/projects/{id}/layers/{layerId})): the video on air keeps playing. You can also use **Hide title on screen** in LiveReacting Studio. When you replace `files` later through the API, send `unannounced: true` again on those items, or the mark is lost.
+
+    ### Styles
+
+    | Studio name | `textStylePreset` |
+    |---|---|
+    | Red Tab (default) | `tv_tab_plate` |
+    | Headline | `tv_headline` |
+    | Marker | `tv_marker` |
+    | Tower | `tv_tower` |
+    | News | `tv_strap` |
+    | Stacked | `tv_stacked` |
+    | Sports | `tv_slant` |
+    | Full-width Bar | `tv_rail` |
+    | Flip | `tv_flip` |
+    | Bold Slab | `tv_comedy_slab` |
+    | Lofi & music | `tv_quiet` |
+    | Viewfinder | `tv_viewfinder` |
+    | LiveReacting Blue | `tv_brand_blue` |
+    | LiveReacting Mark | `tv_brand_mark` |
+
+    Preview every style in the [help center](https://help.livereacting.com/en/live-reacting-studio-1/title-cards#all-styles). LiveReacting Mark always shows the LiveReacting logo in its own colours.
+
+    ### Audio playlists and single videos
+
+    - **Audio playlist:** `showFileName: true` with `tv_quiet`, `tv_tab_plate` or `tv_headline`. The first card says "Now playing", and `settings.showCoverImage: true` puts the cover of each song in the logo box. An audio playlist does not use `adPoints`, and it refuses `unannounced: true`. `graphics` takes every key except `showTimes` and `afterAdBreak`, and its defaults are `mode: "always"` and `everyMinutes: 0`. Turning title cards on without `position` moves and resizes the layer to the full frame.
+    - **Single video layer:** one card, "You're watching", with a `tv_*` style. Send `title` for your own title; empty shows the file name. It takes the `graphics` keys of `VideoTitleCards` only.
+
+    ### Live streams
+
+    If the project has `autoSynch: true` and a stream is running, the change reaches the running stream at once and the response has `synced: true`. If `autoSynch` is `false` (the default), the response has no `synced` field: call `POST /projects/{id}/sync` to push the change to the stream (see **Live Streams and Syncing** above).
+
     ## Response Format
 
     ### Success Responses
@@ -151,7 +263,7 @@ info:
     | Code | HTTP Status | Description |
     |------|-------------|-------------|
     | INVALID_API_KEY | 401 | The API key is missing, invalid, or revoked |
-    | API_ACCESS_REQUIRES_PAID_PLAN | 403 | The key is valid, but the account is not on a paid plan |
+    | API_ACCESS_REQUIRES_PAID_PLAN | 403 | The key is valid, but the account has no API access, for example because its subscription is paused |
     | RATE_LIMITED | 429 | Too many requests, slow down |
     | VALIDATION_ERROR | 400 | Request validation failed |
     | DESTINATION_NOT_FOUND | 400 | One or more destination IDs not found |
@@ -168,6 +280,8 @@ info:
     | INVALID_NEXT_SCENE | 400 | nextScene ID does not exist in project |
     | FILE_NOT_FOUND | 404 | One or more files not found or not owned. On playlist writes, `details.missingFileIds` (the first 20) and `details.missingFileCount` name the ids that were not found |
     | FILE_LIMIT_REACHED | 400 | Maximum 600 files per playlist |
+    | PLAYLIST_ITEM_NOT_FOUND | 409 | A playlist write with `keepPlayback: true` sent a `playlistItemId` that is not in the playlist (or sent one id more often than it exists). `details.playlistItemIds` names the ids. Nothing is changed: read the layer again. If the ids come from a fresh read, the project has changes that are not synced to the running stream: sync the stream, then retry. On Play, the same code with 404 means the item was not found |
+    | PLAYLIST_ITEM_FILE_MISMATCH | 400 | A playlist write with `keepPlayback: true` sent a `playlistItemId` with another `fileId` than its item has. `details.items` names them. Nothing is changed |
     | NO_ACTIVE_LIVE | 400 | No active live stream for the project |
     | NO_DESTINATIONS | 400 | Project has no streaming destinations |
     | DESTINATION_TOKEN_INVALID | 400 | One or more destinations have invalid/expired tokens |
@@ -192,6 +306,10 @@ info:
 
     | Date | Change |
     |---|---|
+    | 2026-12 | Edit a running playlist without a restart: `keepPlayback: true` on [Update a layer](#tag/layers/PUT/projects/{id}/layers/{layerId}), with each existing item sent back with its `playlistItemId`. The video on air keeps playing. The response has `playbackKept`. New errors `409 PLAYLIST_ITEM_NOT_FOUND` and `400 PLAYLIST_ITEM_FILE_MISMATCH`. The MCP server adds `livereacting_edit_playlist`. |
+    | 2026-12 | Title cards on an audio playlist ("Now playing", "Up next", "Followed by" and the "Coming up" board): the `tv_*` presets `tv_quiet`, `tv_tab_plate` and `tv_headline`, `graphics` (the keys of `AudioTitleCards`) and `namePosition`. A request that turns the cards on without `position` moves the layer to the full frame, as the Studio does. Playlist items of an audio playlist take and return the ID3 `title` and `artist` of the song. A new audio playlist keeps the simple title box. `graphics` of every layer type takes back the `logo` that GET returns, and ignores it. See [Update a layer](#tag/layers/PUT/projects/{id}/layers/{layerId}). |
+    | 2026-12 | A video layer takes and returns `textStyles` (colours, font, edge distance) and `graphics.language`. `textStyles.fontFamily` takes every font of the Studio font menu, and `textStyles.fontSize` need not be a whole number. |
+    | 2026-12 | The "You're watching" card on a video layer: `showFileName`, a `tv_*` `textStylePreset`, `namePosition`, `graphics` (the keys of that card only) and `title`. See [Update a layer](#tag/layers/PUT/projects/{id}/layers/{layerId}). |
     | 2026-11 | Crossfade between the songs of an audio playlist (`crossfade`, `crossfadeDuration`). See [Update a layer](#tag/layers/PUT/projects/{id}/layers/{layerId}). |
     | 2026-11 | Fade between the videos of a video playlist, and at the loop point of a looped video layer (`fade`, `fadeDuration`). See [Update a layer](#tag/layers/PUT/projects/{id}/layers/{layerId}). |
     | 2026-11 | Ad-break placeholder pool and shuffle for video playlists (`adPlaceholder.files`, `adPlaceholder.shuffle`). See [Update a layer](#tag/layers/PUT/projects/{id}/layers/{layerId}). |
@@ -442,7 +560,7 @@ components:
       description: |
         Advanced YouTube-specific settings for live streams.
 
-        **Allowed fields:** madeForKids, alteredContent, disableDvr, tags
+        **Allowed fields:** madeForKids, alteredContent, disableDvr, disableMonetization, disableAutoStart, tags
 
         Boolean fields require strict boolean type (not string "true"/"false").
       additionalProperties: false
@@ -460,6 +578,18 @@ components:
         disableDvr:
           type: boolean
           description: Disables DVR (rewind/pause) for live stream viewers. Must be a boolean (not string).
+          default: false
+          example: false
+        disableMonetization:
+          type: boolean
+          description: |
+            Keeps ads off on the YouTube broadcasts LiveReacting creates. By default (false), LiveReacting turns ads on, with automatic mid-roll ads at medium frequency, when the channel can earn from ads in the YouTube Partner Program. Does not change a broadcast you created in YouTube Studio. Must be a boolean (not string).
+          default: false
+          example: false
+        disableAutoStart:
+          type: boolean
+          description: |
+            Go live manually in YouTube Studio. Your video starts sending when the stream starts, but YouTube won't go live until you click Go Live in YouTube Studio, so you can set the vertical (Shorts) layout first. The waiting time counts toward the stream duration. Other destinations start right away. Does not change a broadcast you created in YouTube Studio. Must be a boolean (not string).
           default: false
           example: false
         tags:
@@ -804,6 +934,26 @@ components:
                   type: number
                   description: Duration in seconds (read-only)
                   example: 120.5
+                showFileName:
+                  type: boolean
+                  description: The "You're watching" card on the video
+                textStylePreset:
+                  type: string
+                  nullable: true
+                  description: The title card style (a `tv_*` preset), or null
+                textStyles:
+                  type: object
+                  description: >-
+                    The look of the card: colours, font and edge distance (`margin`), as on a video playlist.
+                    Same fields as `textStyles` in UpdateLayerRequest.
+                namePosition:
+                  type: string
+                  nullable: true
+                title:
+                  type: string
+                  description: The title on the card. Empty means the file name without its extension.
+                graphics:
+                  $ref: '#/components/schemas/VideoTitleCards'
       example:
         id: "507f1f77bcf86cd799439011"
         type: "video"
@@ -828,13 +978,335 @@ components:
           duration: 120.5
 
     # Playlist file item (video playlist)
+    TitleCards:
+      type: object
+      description: >-
+        Title cards of a video playlist ("You're watching", "Up next", "Followed by" and the "Coming up" board), used when `textStylePreset` is a title card style (a `tv_*` preset).
+        Every key is returned, with defaults filled in. A layer that got its `tv_*` preset before the
+        current schedule defaults keeps the earlier ones (`startDelaySeconds` 0, `everyMinutes` 0,
+        `beforeEndSeconds` 20, `nextUntilEnd` false). A layer that got it before the "Coming up"
+        board keeps `board` and `showTimes` false. A layer that got it before `size` existed keeps
+        `size` large (the size it showed then); a new layer gets medium. A switch between `tv_*`
+        presets keeps these defaults of the layer; a saved value always wins.
+      properties:
+        mode:
+          type: string
+          enum: [scheduled, always]
+          description: >-
+            `scheduled`: show cards on the triggers below. `always`: keep "You're watching" on screen;
+            `atStart`, `startDelaySeconds`, `everyMinutes`, `afterAdBreak`, `holdSeconds` and
+            `nextUntilEnd` do not apply ("Up next" stays until the video ends). All other fields apply.
+        atStart: { type: boolean, description: Show "You're watching" when a video starts }
+        startDelaySeconds: { type: integer, minimum: 0, maximum: 30, description: Seconds after the start of a video before "You're watching" appears. The Studio has no control for it. }
+        everyMinutes:
+          type: integer
+          minimum: 0
+          maximum: 120
+          description: >-
+            Repeat "You're watching" every N minutes of each video, counted from its start (0 = off).
+            A repeat that would meet "Up next" or the board is skipped, so a video shorter than N
+            minutes shows none.
+        beforeEnd: { type: boolean, description: Show "Up next" (and "Followed by") before a video ends. Only when a next video is known (not on the last video without `loop`). }
+        beforeEndSeconds: { type: integer, minimum: 3, maximum: 300, description: How many seconds before the end "Up next" appears }
+        nextUntilEnd:
+          type: boolean
+          description: >-
+            Keep "Up next" on screen until the video ends, so its countdown ends at the switch. When false it leaves after `holdSeconds`
+        afterAdBreak: { type: boolean, description: Show "You're watching" when viewers return from an ad break. Needs `adPoints` on the file. }
+        holdSeconds:
+          type: integer
+          minimum: 3
+          maximum: 60
+          description: >-
+            How long "You're watching" stays, and "Up next" when `nextUntilEnd` is false
+        showFollowedBy:
+          type: boolean
+          description: >-
+            Show the video after the next one on the "Up next" card, when it is known
+        splitTitle:
+          type: boolean
+          description: >-
+            Show the part before the first " - " (also –, —, |, with a space on both sides) as a small
+            line over the title. The part must be 40 characters or less; other names stay one title.
+        board:
+          type: boolean
+          description: >-
+            Show the "Coming up" board - the video on air and the next videos, each with the time until it starts ("in 12 min"). Needs a next video.
+        boardEveryMinutes:
+          type: integer
+          minimum: 2
+          maximum: 120
+          description: >-
+            Show the board about every N minutes of playlist time. It stays 12 seconds, away from the start and the end of a video. When `loop` is on and the whole playlist is shorter than N minutes, the board shows once per loop
+        showTimes:
+          type: boolean
+          description: >-
+            Show the length of the next video on "Up next", and the time left on a repeat of "You're watching". The board always shows its times. The time words follow `language`.
+        language:
+          type: string
+          enum: [en, es, pt-BR, fr, de, it, nl, uk, pl, tr, ar, hi, id, fil, vi, th, ja, ko, zh-Hans, zh-Hant]
+          default: en
+          description: >-
+            Language of the words viewers read: the labels you did not set (`labels`) and every time phrase ("52 min long", "12 min left", "in 4 min", "Now"). A label you set wins in every language.
+        size: { type: string, enum: [small, medium, large], description: "Size of the cards and the board. New layers: medium. A layer that got its tv_* preset before this setting: large." }
+        logoBackground:
+          description: "Colour of the logo box on every style, the board and the Studio thumbnail: `auto` (default: the box of the style; a logo that would not read on it gets a darker or lighter box) or a colour `{ r, g, b, a }` that fills the box as is (`a` 0: no box). A custom colour never recolours the logo."
+          oneOf:
+            - { type: string, enum: [auto] }
+            - $ref: '#/components/schemas/TitleCardsLogoBackgroundColor'
+        labels:
+          type: object
+          properties:
+            now: { type: string, maxLength: 24, example: "You're watching" }
+            next: { type: string, maxLength: 24, example: "Up next" }
+            after: { type: string, maxLength: 24, example: "Followed by" }
+            board: { type: string, maxLength: 24, example: "Coming up" }
+          description: The labels on screen. A label you did not set shows in `language`.
+        logo:
+          nullable: true
+          type: object
+          properties:
+            fileId: { type: string }
+            name: { type: string }
+            link: { type: string }
+            source: { type: string, enum: [upload, channel], description: "`channel`: the picture of a connected destination (set with `logoDestinationId`), shown round. `upload`: an image from your file library." }
+            channel:
+              nullable: true
+              type: object
+              description: The destination the picture came from (null for an upload)
+              properties:
+                destinationId: { type: string }
+                name: { type: string }
+                provider: { type: string, enum: [youtube, twitch, facebook, instagram] }
+      example:
+        mode: scheduled
+        atStart: true
+        startDelaySeconds: 3
+        everyMinutes: 5
+        beforeEnd: true
+        beforeEndSeconds: 15
+        nextUntilEnd: true
+        afterAdBreak: true
+        holdSeconds: 8
+        showFollowedBy: true
+        splitTitle: false
+        board: true
+        boardEveryMinutes: 10
+        showTimes: true
+        language: en
+        size: medium
+        logoBackground: auto
+        labels: { now: "You're watching", next: "Up next", after: "Followed by", board: "Coming up" }
+        logo: null
+
+    VideoTitleCards:
+      type: object
+      description: >-
+        The "You're watching" card of a video layer: the keys of `TitleCards` that apply to it, with
+        the same meaning, ranges and defaults. A video layer has no "Up next", "Followed by",
+        "Coming up" board, time notes or ad break card, so their keys are neither returned nor accepted.
+      properties:
+        mode: { type: string, enum: [scheduled, always], description: "`scheduled`: on the triggers below. `always`: the card stays on screen." }
+        atStart: { type: boolean, description: Show the card when the video starts }
+        startDelaySeconds: { type: integer, minimum: 0, maximum: 30 }
+        everyMinutes: { type: integer, minimum: 0, maximum: 120, description: Repeat the card every N minutes of the video (0 = off) }
+        holdSeconds: { type: integer, minimum: 3, maximum: 60, description: How long the card stays }
+        splitTitle: { type: boolean }
+        size: { type: string, enum: [small, medium, large] }
+        language:
+          type: string
+          enum: [en, es, pt-BR, fr, de, it, nl, uk, pl, tr, ar, hi, id, fil, vi, th, ja, ko, zh-Hans, zh-Hant]
+          default: en
+          description: Language of the Now label when you did not set `labels.now`.
+        logoBackground:
+          oneOf:
+            - { type: string, enum: [auto] }
+            - $ref: '#/components/schemas/TitleCardsLogoBackgroundColor'
+        labels:
+          type: object
+          properties:
+            now: { type: string, maxLength: 24, example: "You're watching" }
+        logo:
+          nullable: true
+          type: object
+          description: As in `TitleCards`
+      example:
+        mode: scheduled
+        atStart: true
+        startDelaySeconds: 3
+        everyMinutes: 5
+        holdSeconds: 8
+        splitTitle: false
+        size: medium
+        language: en
+        logoBackground: auto
+        labels: { now: "You're watching" }
+        logo: null
+
+    AudioTitleCards:
+      type: object
+      description: >-
+        The title cards of an audio playlist: "Now playing", "Up next", "Followed by" and the "Coming
+        up" board. The keys of `TitleCards` that apply to it, with the same meaning, ranges and
+        defaults; "video" there means a song here. Two defaults differ: until you set them, "Now
+        playing" stays on screen (`mode` `always`) and has no repeat (`everyMinutes` 0). An audio
+        playlist has no time notes and no ad break card, so `showTimes` and `afterAdBreak` are neither
+        returned nor accepted. The Now label follows `language` ("Now playing" in English, "Vous
+        écoutez" in French) until you set `labels.now`.
+      properties:
+        mode: { type: string, enum: [scheduled, always], default: always, description: "`scheduled`: on the triggers below. `always`: \"Now playing\" stays on screen." }
+        atStart: { type: boolean, description: Show "Now playing" when a song starts }
+        startDelaySeconds: { type: integer, minimum: 0, maximum: 30 }
+        everyMinutes: { type: integer, minimum: 0, maximum: 120, default: 0, description: Repeat "Now playing" every N minutes of each song (0 = off) }
+        beforeEnd: { type: boolean, description: Show "Up next" (and "Followed by") before a song ends }
+        beforeEndSeconds: { type: integer, minimum: 3, maximum: 300 }
+        nextUntilEnd: { type: boolean }
+        holdSeconds: { type: integer, minimum: 3, maximum: 60 }
+        showFollowedBy: { type: boolean }
+        splitTitle: { type: boolean, description: Split an "Artist - Title" name into a small line and the title. A song with an ID3 `title` and `artist` has its small line already. }
+        board:
+          type: boolean
+          description: >-
+            Show the "Coming up" board - the song on air and the next songs, each with the time until it starts ("in 12 min"). Needs a next song.
+        boardEveryMinutes:
+          type: integer
+          minimum: 2
+          maximum: 120
+          description: >-
+            Show the board about every N minutes of playlist time, as on a video playlist.
+        size: { type: string, enum: [small, medium, large] }
+        language:
+          type: string
+          enum: [en, es, pt-BR, fr, de, it, nl, uk, pl, tr, ar, hi, id, fil, vi, th, ja, ko, zh-Hans, zh-Hant]
+          default: en
+          description: Language of the words on the cards that you did not set, the Now label included ("Now playing" in English, "Vous écoutez" in French).
+        logoBackground:
+          oneOf:
+            - { type: string, enum: [auto] }
+            - $ref: '#/components/schemas/TitleCardsLogoBackgroundColor'
+        labels:
+          type: object
+          properties:
+            now: { type: string, maxLength: 24, example: "Now playing" }
+            next: { type: string, maxLength: 24, example: "Up next" }
+            after: { type: string, maxLength: 24, example: "Followed by" }
+            board: { type: string, maxLength: 24, example: "Coming up" }
+        logo:
+          nullable: true
+          type: object
+          description: As in `TitleCards`. With `showCoverImage`, the cover of a song shows in its place.
+      example:
+        mode: always
+        atStart: true
+        startDelaySeconds: 3
+        everyMinutes: 0
+        beforeEnd: true
+        beforeEndSeconds: 15
+        nextUntilEnd: true
+        holdSeconds: 8
+        showFollowedBy: true
+        splitTitle: false
+        board: true
+        boardEveryMinutes: 10
+        size: medium
+        language: en
+        logoBackground: auto
+        labels: { now: "Now playing", next: "Up next", after: "Followed by", board: "Coming up" }
+        logo: null
+
+    TitleCardsLogoBackgroundColor:
+      type: object
+      additionalProperties: false
+      required: [r, g, b]
+      properties:
+        r: { type: integer, minimum: 0, maximum: 255 }
+        g: { type: integer, minimum: 0, maximum: 255 }
+        b: { type: integer, minimum: 0, maximum: 255 }
+        a: { type: number, minimum: 0, maximum: 1, default: 1 }
+      example: { r: 255, g: 255, b: 255, a: 1 }
+
+    TitleCardsInput:
+      type: object
+      additionalProperties: false
+      description: >-
+        Partial update of the title cards (video playlists, video layers and audio playlists; a video layer takes only `mode`, `atStart`, `startDelaySeconds`, `everyMinutes`, `holdSeconds`, `splitTitle`, `size`, `language`, `logoBackground`, `labels.now`, `logo`, `logoFileId` and `logoDestinationId`: see `VideoTitleCards`; an audio playlist takes all keys except `showTimes` and `afterAdBreak`: see `AudioTitleCards`). Only the sent keys change;
+        `labels` merge key by key. `logoFileId` sets the logo from an image in your file
+        library; `null` removes it. `logoDestinationId` uses the picture of one of your connected destinations (`GET /destinations`: YouTube, Twitch, Facebook page or profile, Instagram). The server copies the picture once into your file library; later changes of the channel picture do not change the stream until you set it again. Channel pictures are shown round. RTMP, HLS and SRT destinations have no picture. Send `logoFileId` or `logoDestinationId`, not both. Same ranges as `TitleCards`. To go back to a default, send the
+        default value. An empty label restores the default text. A label equal to the default text of
+        the layer's language (the saved `language`, or the one you send) is saved as not set, as in the
+        Studio, so it follows `language`. `logo` is accepted so that you can send back the graphics you
+        read, and it changes nothing. `null` is accepted only for `logoFileId` and `logo`.
+      properties:
+        mode: { type: string, enum: [scheduled, always] }
+        atStart: { type: boolean }
+        startDelaySeconds: { type: integer, minimum: 0, maximum: 30 }
+        everyMinutes: { type: integer, minimum: 0, maximum: 120 }
+        beforeEnd: { type: boolean }
+        beforeEndSeconds: { type: integer, minimum: 3, maximum: 300 }
+        nextUntilEnd: { type: boolean }
+        afterAdBreak: { type: boolean }
+        holdSeconds: { type: integer, minimum: 3, maximum: 60 }
+        showFollowedBy: { type: boolean }
+        splitTitle: { type: boolean }
+        board: { type: boolean }
+        boardEveryMinutes: { type: integer, minimum: 2, maximum: 120 }
+        showTimes: { type: boolean }
+        language: { type: string, enum: [en, es, pt-BR, fr, de, it, nl, uk, pl, tr, ar, hi, id, fil, vi, th, ja, ko, zh-Hans, zh-Hant], description: "Language of the labels you did not set and of the time phrases. Default: en." }
+        size: { type: string, enum: [small, medium, large], description: "Size of the cards and the board. New layers: medium. A layer that got its tv_* preset before this setting: large." }
+        logoBackground:
+          description: "Colour of the logo box on every style, the board and the Studio thumbnail: `auto` (default: the box of the style; a logo that would not read on it gets a darker or lighter box) or a colour `{ r, g, b, a }` that fills the box as is (`a` 0: no box). A custom colour never recolours the logo."
+          oneOf:
+            - { type: string, enum: [auto] }
+            - $ref: '#/components/schemas/TitleCardsLogoBackgroundColor'
+        labels:
+          type: object
+          additionalProperties: false
+          properties:
+            now: { type: string, maxLength: 24 }
+            next: { type: string, maxLength: 24 }
+            after: { type: string, maxLength: 24 }
+            board: { type: string, maxLength: 24 }
+        logo:
+          nullable: true
+          type: object
+          additionalProperties: false
+          required: [fileId, name, link, source, channel]
+          description: >-
+            The logo exactly as GET returns it (see `TitleCards`). It changes nothing: set the logo with
+            `logoFileId` or `logoDestinationId`. Any other value is refused with 400 `VALIDATION_ERROR`.
+          properties:
+            fileId: { type: string, nullable: true }
+            name: { type: string, nullable: true }
+            link: { type: string }
+            source: { type: string, enum: [upload, channel] }
+            channel:
+              nullable: true
+              type: object
+              additionalProperties: false
+              required: [destinationId, name, provider]
+              properties:
+                destinationId: { type: string, nullable: true }
+                name: { type: string, nullable: true }
+                provider: { type: string, nullable: true }
+        logoFileId: { type: string, nullable: true, description: ID of an image file, or null to remove the logo }
+        logoDestinationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: "ID of a connected destination (`GET /destinations`) whose picture becomes the logo. It uses the picture of one of your connected destinations (`GET /destinations`: YouTube, Twitch, Facebook page or profile, Instagram). The server copies the picture once into your file library; later changes of the channel picture do not change the stream until you set it again. Channel pictures are shown round. RTMP, HLS and SRT destinations have no picture. Errors: 404 `DESTINATION_NOT_FOUND`, 400 `NO_CHANNEL_PICTURE`, 502 `PICTURE_UNAVAILABLE`, 429 `RATE_LIMITED` (at most 10 picture copies a minute per account, together with the Studio)."
+      example:
+        everyMinutes: 15
+        labels: { now: "Now showing" }
+        logoFileId: "507f1f77bcf86cd799439099"
+
     PlaylistFileItem:
       type: object
       description: File in a video playlist
       properties:
         playlistItemId:
           type: string
-          description: Unique playlist item ID. Use this with the play endpoint for precise targeting.
+          description: >-
+            Unique playlist item ID. Use this with the play endpoint for precise targeting. By default a `files` write (Update a layer) gives every item a new ID; with `keepPlayback: true` an item sent back with its `playlistItemId` keeps it.
           example: "file_1706123456789_42"
         fileId:
           type: string
@@ -842,8 +1314,9 @@ components:
           example: "507f1f77bcf86cd799439012"
         name:
           type: string
-          description: File display name
-          example: "intro_video.mp4"
+          description: >-
+            File display name. `name` is the title on the title cards (underscores show as spaces; default: the file name without its extension). By default, sending `files` replaces the playlist and starts playback again from the first item on the active scene (call Play to continue from another video). To change titles on a live 24/7 stream, send `keepPlayback: true` with each item and its `playlistItemId`, or change them in LiveReacting Studio.
+          example: "Intro video"
         duration:
           type: number
           description: Duration in seconds
@@ -866,6 +1339,10 @@ components:
                 type: number
                 description: Duration in seconds (5-120)
                 example: 15
+        unannounced:
+          type: boolean
+          description: "Present (`true`) only on an item with \"Hide title on screen\" set. Send it back with the item when you replace `files`, or the mark is lost."
+          example: true
 
     # Playlist file item (audio playlist - no adPoints)
     AudioPlaylistFileItem:
@@ -892,6 +1369,19 @@ components:
           type: boolean
           description: Whether file is currently playing
           example: false
+        title:
+          type: string
+          maxLength: 200
+          description: >-
+            Present only when saved. The song's title from its ID3 tag (the Studio reads it when the song is
+            added). The title cards show it in place of `name`, with `artist` as a small line above it. Send
+            it back with the item when you replace `files`, or it is lost.
+          example: "Midnight City"
+        artist:
+          type: string
+          maxLength: 200
+          description: Present only when saved. The song's artist from its ID3 tag. Shown only with `title`. Send it back with the item when you replace `files`.
+          example: "M83"
 
     # Video playlist layer
     VideoPlaylistLayerDetail:
@@ -942,11 +1432,14 @@ components:
                   example: "bottom left"
                 textStylePreset:
                   type: string
-                  enum: [preset_simple, glassmorphism, gradient_modern, professional, preset1, neon_glow, elegant_serif, dark_contrast, retro_80s, preset6, preset5, preset4, sport_dynamic]
-                  description: Text style preset for file name overlay
+                  enum: [preset_simple, glassmorphism, gradient_modern, professional, preset1, neon_glow, elegant_serif, dark_contrast, retro_80s, preset6, preset5, preset4, sport_dynamic, tv_tab_plate, tv_comedy_slab, tv_stacked, tv_rail, tv_ticket, tv_strap, tv_flip, tv_slant, tv_bug, tv_viewfinder, tv_quiet, tv_church, tv_headline, tv_tower, tv_marker, tv_brand_blue, tv_brand_white, tv_brand_mark]
+                  description: >-
+                    Text style preset for file name overlay. `tv_ticket`, `tv_bug`, `tv_church` and `tv_brand_white` are retired; they stay valid: `tv_ticket`, `tv_bug` and `tv_church` apply `tv_tab_plate`, `tv_brand_white` applies `tv_brand_blue`.
                 textStyles:
                   type: object
                   description: Custom text styling (see UpdateLayerRequest for full schema)
+                graphics:
+                  $ref: '#/components/schemas/TitleCards'
                 shuffle:
                   type: boolean
                   description: Enable shuffle/random playback order
@@ -1081,7 +1574,10 @@ components:
       allOf:
         - $ref: '#/components/schemas/LayerBase'
         - type: object
-          description: Audio playlist layer with multiple audio files.
+          description: >-
+            Audio playlist layer with multiple audio files. The title of the song on air shows in a simple
+            title box, or, with a `tv_*` preset, on title cards ("Now playing", "Up next", "Followed by")
+            and the "Coming up" board.
           required:
             - type
             - settings
@@ -1111,7 +1607,7 @@ components:
                   description: Scene ID to switch to when playlist ends
                 showFileName:
                   type: boolean
-                  description: Display file name overlay
+                  description: Show the title of the song on air (the title box, or the title cards with a `tv_*` preset)
                   example: false
                 showProgressBar:
                   type: boolean
@@ -1119,7 +1615,9 @@ components:
                   example: false
                 showCoverImage:
                   type: boolean
-                  description: Display album art/cover image
+                  description: >-
+                    Display album art/cover image. With title cards ("Song covers" in the Studio): the cover of
+                    each song shows in the logo box of its card; a song without a cover shows the logo.
                   example: false
                 coverImageSize:
                   type: integer
@@ -1142,11 +1640,20 @@ components:
                   description: Length of the crossfade in seconds. It has an effect only when `crossfade` is `true`.
                 textStylePreset:
                   type: string
-                  enum: [preset_simple, glassmorphism, gradient_modern, professional, preset1, neon_glow, elegant_serif, dark_contrast, retro_80s, preset6, preset5, preset4, sport_dynamic]
-                  description: Text style preset for file name overlay
+                  enum: [preset_simple, glassmorphism, gradient_modern, professional, preset1, neon_glow, elegant_serif, dark_contrast, retro_80s, preset6, preset5, preset4, sport_dynamic, tv_quiet, tv_tab_plate, tv_headline]
+                  description: >-
+                    Text style preset for file name overlay. `tv_quiet` (Lofi & music), `tv_tab_plate` (Red Tab)
+                    and `tv_headline` (Headline), the title card styles of the Studio audio panel, show title cards.
                 textStyles:
                   type: object
                   description: Custom text styling (see UpdateLayerRequest for full schema)
+                namePosition:
+                  type: string
+                  enum: [bottom left, top left, bottom right, top right, center top, center bottom]
+                  nullable: true
+                  description: Position of the title cards in the frame (null shows them at the bottom left)
+                graphics:
+                  $ref: '#/components/schemas/AudioTitleCards'
                 files:
                   type: array
                   description: Playlist files
@@ -1223,7 +1730,7 @@ components:
       properties:
         playlistItemId:
           type: string
-          description: "Recommended: unique playlist item ID from GET response"
+          description: "Recommended: unique playlist item ID from GET response. Every `files` write gives every item a new ID, so read it again after one."
           example: "file_1706123456789_42"
         fileId:
           type: string
@@ -1309,10 +1816,16 @@ components:
           description: |
             Layer-specific settings. Available fields depend on the layer type.
 
-            **Video layers (`type: "video"`):** `fileId`, `volume`, `loop`, `nextScene`, `fade`, `fadeDuration`
+            **Video layers (`type: "video"`):** `fileId`, `volume`, `loop`, `nextScene`, `fade`, `fadeDuration`, and the title card: `showFileName`, `textStylePreset` (`tv_*` presets only), `textStyles`, `namePosition`, `graphics`, `title`
 
-            **Playlist layers (`type: "videoPlaylist"` or `"audioPlaylist"`):** `volume`, `loop`, `nextScene`, `files`, `showFileName`, `showProgressBar`, `textStylePreset`, `textStyles`, plus type-specific fields
+            **Playlist layers (`type: "videoPlaylist"` or `"audioPlaylist"`):** `volume`, `loop`, `nextScene`, `files`, `showFileName`, `showProgressBar`, `textStylePreset`, `textStyles`, `namePosition`, `graphics`, plus type-specific fields
+
+            **Title cards on an audio playlist:** `showFileName: true` with `textStylePreset` `tv_quiet`, `tv_tab_plate` or `tv_headline`, then `namePosition`, `graphics` (the keys of `AudioTitleCards`), `textStyles` and `showCoverImage` ("Song covers")
           properties:
+            title:
+              type: string
+              maxLength: 100
+              description: The title on the title card (**video layers only**). Empty means the file name without its extension. A new `fileId` sent without `title` clears a typed title.
             fileId:
               type: string
               description: |
@@ -1336,7 +1849,10 @@ components:
                 Set to `null` to disable. Mutually exclusive with loop.
             showFileName:
               type: boolean
-              description: Display file name overlay
+              description: >-
+                Display file name overlay. On a video layer: the title card. A video layer shows its card only with a
+                `tv_*` style, so `true` without `textStylePreset` on a video layer that has none also applies
+                `tv_tab_plate` (Red Tab), as the Studio does.
             showProgressBar:
               type: boolean
               description: Show playback progress bar
@@ -1344,10 +1860,12 @@ components:
               type: string
               enum: [bottom left, top left, bottom right, top right, center top, center bottom]
               nullable: true
-              description: Position of filename overlay (videoPlaylist only)
+              description: Position of the title in the frame (video playlists, video layers, and the title cards of an audio playlist). `null`, which a layer without a position answers, is accepted.
             showCoverImage:
               type: boolean
-              description: Display album art/cover image (audioPlaylist only)
+              description: >-
+                Display album art/cover image (audioPlaylist only). With title cards ("Song covers" in the Studio):
+                the cover of each song shows in the logo box of its card; a song without a cover shows the logo.
               default: false
             coverImageSize:
               type: integer
@@ -1422,12 +1940,19 @@ components:
                         This is separate from the `shuffle` of the playlist itself.
                 - type: "null"
             textStylePreset:
-              type: string
-              enum: [preset_simple, glassmorphism, gradient_modern, professional, preset1, neon_glow, elegant_serif, dark_contrast, retro_80s, preset6, preset5, preset4, sport_dynamic]
+              type: [string, "null"]
+              enum: [preset_simple, glassmorphism, gradient_modern, professional, preset1, neon_glow, elegant_serif, dark_contrast, retro_80s, preset6, preset5, preset4, sport_dynamic, tv_tab_plate, tv_comedy_slab, tv_stacked, tv_rail, tv_ticket, tv_strap, tv_flip, tv_slant, tv_bug, tv_viewfinder, tv_quiet, tv_church, tv_headline, tv_tower, tv_marker, tv_brand_blue, tv_brand_white, tv_brand_mark, null]
               description: >-
                 Text style preset. The API expands the preset into complete style values
                 (font, colors, effects, etc.) on the server, replacing all existing text styles.
                 If `textStyles` are also provided, they override the preset defaults.
+                The `tv_*` presets (video playlists and video layers; a video layer takes only these) are the title card styles: they switch the name overlay
+                to title cards ("You're watching", "Up next", "Followed by" and the "Coming up" board), controlled by `graphics`.
+                See the guide **Title cards (On-screen titles)** for the Studio name of each style.
+                An audio playlist takes the classic presets and three `tv_*` presets, the title card styles of the Studio
+                audio panel: `tv_quiet`, `tv_tab_plate` and `tv_headline` ("Now playing", "Up next" and "Followed by").
+                `tv_ticket`, `tv_bug`, `tv_church` and `tv_brand_white` are retired; they stay valid: `tv_ticket`, `tv_bug` and `tv_church` apply `tv_tab_plate`, `tv_brand_white` applies `tv_brand_blue`.
+                `null` changes nothing: GET answers `null` for a video layer without a title card style, so a client can send back what it read.
             textStyles:
               type: object
               description: |
@@ -1439,11 +1964,27 @@ components:
               properties:
                 fontFamily:
                   type: string
-                  description: Font family from allowed list
+                  description: >-
+                    A font of the Studio font menu. The `tv_*` presets set their own font, and the `textStyles`
+                    of any layer can be sent back as they are returned.
+                  enum: [Abril Fatface, Aldrich, Aleo, Amatic SC, Anton, Archivo, Arimo, Barlow, Be Vietnam Pro,
+                    Bebas Neue, Bitter, Bricolage Grotesque, Bungee, Cabin, Caveat, Chakra Petch, Charm, Cinzel,
+                    Cormorant Garamond, Dancing Script, DM Sans, Dosis, Eczar, Epilogue, Exo 2, Fira Sans, Fraunces,
+                    Garamond, IBM Plex Sans, Inconsolata, Instrument Serif, Inter, Itim, JetBrains Mono,
+                    Josefin Sans, Kanit, Karla, Lato, Lexend, Libre Baskerville, Libre Caslon Display,
+                    Libre Franklin, Lobster, Lora, Major Mono Display, Manrope, Merriweather, Montserrat,
+                    Noto Serif JP, Nunito, Open Sans, Orbitron, Oswald, Outfit, Pacifico, Playfair Display,
+                    Plus Jakarta Sans, Poppins, Press Start 2P, Pridi, Public Sans, Quicksand, Rajdhani, Raleway,
+                    Righteous, Roboto, Roboto Condensed, Rubik, Rubik Mono One, Russo One, Sacramento,
+                    Source Sans Pro, Space Grotesk, Space Mono, Spectral, Spline Sans, Syne, Teko, Thasadith,
+                    Titan One, Urbanist, Work Sans, Young Serif, CeraPro, GilroyGeoHeavy]
                 fontSize:
-                  type: integer
+                  type: number
                   minimum: 8
                   maximum: 200
+                  description: >-
+                    Need not be a whole number (`tv_tower` has 34.5). On a `tv_*` preset, use `graphics.size`
+                    to make the cards smaller or larger.
                 fontWeight:
                   type: integer
                   minimum: 100
@@ -1483,7 +2024,7 @@ components:
                   type: number
                   minimum: 0
                   maximum: 100
-                  description: Edge spacing in pixels
+                  description: "Distance from the frame edge, in px of a 1280 px wide frame, on both edges of the `namePosition` corner. `tv_*` presets: 40."
                 letterSpacing:
                   type: number
                   minimum: -10
@@ -1525,6 +2066,20 @@ components:
                 backdropFilter:
                   type: string
                   maxLength: 100
+                accentColor:
+                  description: Title card styles (`tv_*`) only. Colour of the label block ("You're watching").
+                  nullable: true
+                  oneOf:
+                    - type: object
+                      properties: { r: { type: integer }, g: { type: integer }, b: { type: integer }, a: { type: number } }
+                    - type: string
+                accentColor2:
+                  description: Title card styles (`tv_*`) only. Colour of the "Up next" / "Followed by" blocks.
+                  nullable: true
+                  oneOf:
+                    - type: object
+                      properties: { r: { type: integer }, g: { type: integer }, b: { type: integer }, a: { type: number } }
+                    - type: string
                 bold:
                   type: boolean
                 italic:
@@ -1533,17 +2088,19 @@ components:
                   type: boolean
                 crossed:
                   type: boolean
+            graphics:
+              $ref: '#/components/schemas/TitleCardsInput'
             files:
               type: array
               description: |
                 Playlist files (max 600). Replaces the entire playlist.
 
-                **Configurable fields:** Only `fileId`, `name`, and `adPoints` can be set via this endpoint.
+                **Configurable fields:** Only `fileId`, `name`, `adPoints`, on a video playlist `unannounced`, and on an audio playlist `title` and `artist` can be set via this endpoint. With `keepPlayback: true`, an item also takes the `playlistItemId` that GET returned.
 
                 **System-managed fields:** Response includes additional fields (`duration`, `isPlaying`, `playlistItemId`) that are read-only:
                 - `duration` is automatically populated from file metadata
                 - `isPlaying` is controlled via playback endpoints (`POST .../layers/{layerId}/play` and `.../stop`)
-                - `playlistItemId` is a unique identifier for each playlist item
+                - `playlistItemId` is a unique identifier for each playlist item. You cannot choose its value. A `files` write gives every item a new one, except the items that a `keepPlayback: true` write sends back with theirs.
 
                 To control playback, use the dedicated [Playback](#tag/playback) endpoints instead of modifying this array.
               items:
@@ -1556,7 +2113,9 @@ components:
                     description: File ID from your library (must be owned by you)
                   name:
                     type: string
-                    description: Custom display name. If omitted, uses the file's original name.
+                    description: >-
+                      Custom display name. If omitted, uses the file's original name. Exception: with `keepPlayback: true`, an existing item sent with its `playlistItemId` and without `name` keeps its name.
+                      `name` is the title on the title cards (underscores show as spaces; default: the file name without its extension). By default, sending `files` replaces the playlist and starts playback again from the first item on the active scene (call Play to continue from another video). To change titles on a live 24/7 stream, send `keepPlayback: true` with each item and its `playlistItemId`, or change them in LiveReacting Studio.
                     maxLength: 100
                   adPoints:
                     type: array
@@ -1569,12 +2128,41 @@ components:
                       properties:
                         timestamp:
                           type: number
-                          description: Start time in seconds (0 to file duration)
+                          description: Start time in seconds from the start of the video (0 or more). `timestamp + duration` must not be more than the video's duration.
                         duration:
                           type: number
                           minimum: 5
                           maximum: 120
                           description: Duration in seconds (5-120, no overlap allowed)
+                  unannounced:
+                    type: boolean
+                    description: "Set `true` for an ident, a promo or an ad clip between programmes (video playlist with title cards): no \"You're watching\" card shows while it plays, \"Up next\" and \"Followed by\" on the video before it name the next video that is announced, and the \"Coming up\" board does not list it (its length still counts in the board times). Default: announced. Video playlists only: an audio playlist refuses `true` with 400 `VALIDATION_ERROR`."
+                  title:
+                    type: string
+                    nullable: true
+                    description: >-
+                      Audio playlists only (a video playlist ignores it). The song's title, as the Studio reads it
+                      from the ID3 tag: the title cards show it in place of `name`, with `artist` as a small line above
+                      it. Up to 200 characters, trimmed. Empty or null means none. The layer answers it only when saved;
+                      send it again with the item to keep it.
+                  artist:
+                    type: string
+                    nullable: true
+                    description: Audio playlists only (a video playlist ignores it). The song's artist, shown only with `title`. Up to 200 characters, trimmed. Empty or null means none.
+                  playlistItemId:
+                    type: string
+                    maxLength: 200
+                    description: >-
+                      The id of an existing item, as GET returned it. Read only with `keepPlayback: true`: the item
+                      is then the same entry as before and keeps its id and its playing state. Send it with the same
+                      `fileId`. Leave it out for a new item. Without `keepPlayback` it is ignored.
+        keepPlayback:
+          type: boolean
+          default: false
+          description: >-
+            Playlist layers, with `settings.files` only. `true` keeps the video on air playing: each item sent
+            with its `playlistItemId` keeps its id and its playing state, and an item without one is new. See
+            "Replacing playlist files" in the endpoint description.
 
     ScheduledBroadcast:
       type: object
@@ -3457,28 +4045,28 @@ paths:
 
         ## Settings by Layer Type
 
-        Not all settings fields apply to every layer type. Use this table to see what's available:
+        Not all settings fields apply to every layer type. Each field below says in brackets where it applies ("all" means video, video playlist and audio playlist):
 
-        | Field | video | videoPlaylist | audioPlaylist | Description |
-        |-------|:-----:|:-------------:|:-------------:|-------------|
-        | `fileId` | ✓ | | | Change the video file (resets playback state) |
-        | `volume` | ✓ | ✓ | ✓ | Audio volume (0-10) |
-        | `loop` | ✓ | ✓ | ✓ | Loop when playback ends |
-        | `shuffle` | | ✓ | ✓ | Enable shuffle/random playback order |
-        | `fade` | ✓ | ✓ | | Fade between the videos of a playlist, or at the loop point of a looped video. Picture and sound |
-        | `fadeDuration` | ✓ | ✓ | | Length of the fade in seconds: `0.5`, `1`, `1.5` or `2` |
-        | `crossfade` | | | ✓ | Crossfade between the songs of the playlist |
-        | `crossfadeDuration` | | | ✓ | Length of the crossfade in seconds: `1`, `2`, `3`, `5`, `8` or `10` |
-        | `nextScene` | ✓ | ✓ | ✓ | Scene ID to auto-switch to when playback ends |
-        | `files` | | ✓ | ✓ | Replace playlist files (max 600) |
-        | `showFileName` | | ✓ | ✓ | Display file name overlay |
-        | `showProgressBar` | | ✓ | ✓ | Show playback progress bar |
-        | `namePosition` | | ✓ | | Position of file name overlay |
-        | `adPlaceholder` | | ✓ | | Video placeholder during ad breaks: one video (`fileId`) or a pool of up to 40 (`files`), with optional `shuffle` |
-        | `showCoverImage` | | | ✓ | Display album art/cover image |
-        | `coverImageSize` | | | ✓ | Cover image size in pixels (30-180) |
-        | `textStylePreset` | | ✓ | ✓ | Base style preset for text overlay |
-        | `textStyles` | | ✓ | ✓ | Custom text styling (partial updates supported) |
+        - `fileId` (video): Change the video file (resets playback state)
+        - `volume` (all): Audio volume (0-10)
+        - `loop` (all): Loop when playback ends
+        - `shuffle` (both playlists): Enable shuffle/random playback order
+        - `fade` (video, video playlist): Fade between the videos of a playlist, or at the loop point of a looped video. Picture and sound
+        - `fadeDuration` (video, video playlist): Length of the fade in seconds: `0.5`, `1`, `1.5` or `2`
+        - `crossfade` (audio playlist): Crossfade between the songs of the playlist
+        - `crossfadeDuration` (audio playlist): Length of the crossfade in seconds: `1`, `2`, `3`, `5`, `8` or `10`
+        - `nextScene` (all): Scene ID to auto-switch to when playback ends
+        - `files` (both playlists): Replace playlist files (max 600)
+        - `showFileName` (all): On-screen titles on or off (on a video layer: the title card; `true` on a video layer without a `tv_*` style also applies `tv_tab_plate`, unless you send `textStylePreset`)
+        - `showProgressBar` (both playlists): Show playback progress bar
+        - `namePosition` (all): Position of the on-screen titles
+        - `adPlaceholder` (video playlist): Video placeholder during ad breaks: one video (`fileId`) or a pool of up to 40 (`files`), with optional `shuffle`
+        - `showCoverImage` (audio playlist): Display album art/cover image
+        - `coverImageSize` (audio playlist): Cover image size in pixels (30-180)
+        - `textStylePreset` (all): The style: a Simple title preset, or a title card style (`tv_*`, see **Title cards** in the introduction). A video layer takes `tv_*` styles only; an audio playlist takes the simple presets and `tv_quiet`, `tv_tab_plate`, `tv_headline`
+        - `textStyles` (all): Custom text styling (partial updates supported). On title cards: colours, font and edge distance (`margin`)
+        - `graphics` (all): Title cards: when they show, labels, logo, size and the "Coming up" board (with a `tv_*` style; partial updates supported; the logo from a library image `logoFileId` or a destination picture `logoDestinationId`). A video layer takes the keys of `VideoTitleCards`, an audio playlist those of `AudioTitleCards`
+        - `title` (video): Your own title on the title card of a video layer (empty: the file name without its extension)
 
         See the schema below for full field details, types, and constraints.
 
@@ -3493,9 +4081,26 @@ paths:
 
         **Changing a video file** (`fileId`): The file must be a video owned by you. Playback state is reset (`isPlaying`, `duration`, etc.).
 
-        **Replacing playlist files** (`files`): Updating the `files` array resets all playback state. Behavior depends on whether the layer is currently active:
-        - **Active scene (currently playing):** Playback stops immediately. Call the [Play](#tag/playback/POST/projects/{id}/layers/{layerId}/play) endpoint to resume (e.g., `{ "index": 0 }` for the first file).
+        **Replacing playlist files** (`files`): The `files` array you send becomes the whole playlist. There are two cases.
+
+        **Default (replace):** The write resets all playback state and gives every item a new `playlistItemId` (the response has the new ids).
+        - **Active scene (currently playing):** Playback starts again from the first item as soon as the change reaches the stream (at once with auto sync on, otherwise at the next sync). The position in the old list is not kept. To continue from another video, call the [Play](#tag/playback/POST/projects/{id}/layers/{layerId}/play) endpoint with its `index`, `fileId` or `playlistItemId` (take the new ids from the response).
         - **Inactive scene (not currently playing):** Playback will auto-start from the first file when the stream switches to that scene. No additional action needed.
+
+        **`keepPlayback: true` (add, remove or move videos on a running stream):** Read the layer, then send the complete list: each existing item with its `playlistItemId` and `fileId` as GET returned them, and each new item without a `playlistItemId`.
+        - The video on air keeps playing. Viewers see no restart.
+        - Items sent with their `playlistItemId` keep their ids and their playing state. New items get new ids.
+        - If you remove the video on air, the next video in the old order starts from its beginning, and `playbackKept` is `false`.
+        - A kept item sent without `name` keeps its name. `adPoints`, `unannounced`, `title` and `artist` are taken from the request, as in the default write: send them again, or they are lost.
+
+        Special cases with `keepPlayback: true`:
+        - A paused playlist, or a playlist that played to its end, stays as it is: nothing starts. To start it, call Play. A video playlist stays on the same video, or on the next one if that video was removed. An audio playlist stays stopped.
+        - A playlist that is not on air (nothing was playing and it was not started) keeps the ids of the items you send back and starts from the first item at the next stream.
+        - With `shuffle` on, a new shuffle round starts after the video on air.
+        - With auto sync off, the change waits for the next sync. After the sync, the video on air continues if it is still in the list. If it was removed, the playlist starts from the first item.
+        - Errors write nothing. `409 PLAYLIST_ITEM_NOT_FOUND`: a `playlistItemId` is unknown or sent more often than it exists. Read the layer again; if the ids are fresh, sync the stream first, then retry. `400 PLAYLIST_ITEM_FILE_MISMATCH`: a `playlistItemId` is sent with another `fileId`.
+
+        Without `keepPlayback`, a `playlistItemId` on an item is ignored.
 
         **Ad-break placeholder** (`adPlaceholder`, videoPlaylist only): The placeholder video plays while an ad break runs. Send `fileId` for one video, or `files` for up to 40 videos, each video once. If you send both, `files` wins. Every video must be a video that has finished importing and encoding.
         - One placeholder video plays per ad break, and it loops to fill the break.
@@ -3508,6 +4113,13 @@ paths:
         **`loop` vs `nextScene`:** These are mutually exclusive. Setting `nextScene` auto-disables `loop`. Enabling `loop` while `nextScene` is set returns `LOOP_NEXT_SCENE_CONFLICT` — set `nextScene: null` first.
 
         **Position coordinates:** Use the project's current resolution — full frame is `format.resolution` from Get project details (for example 1920x1080 for `16:9_1080p`).
+
+        **Title cards on an audio playlist:** An audio playlist shows the title of the song on air in a simple title box, or on title cards ("Now playing", "Up next", "Followed by") and the "Coming up" board. A new audio playlist created through the API keeps the simple title box (`preset_simple`, `showFileName: false`), as before. To turn the title cards on as the Studio does, send in one request:
+        - `showFileName: true` and `textStylePreset: "tv_tab_plate"` (Red Tab, the Studio default), `"tv_quiet"` (Lofi & music) or `"tv_headline"` (Headline). Other `tv_*` presets are refused on an audio playlist.
+        - `showCoverImage: true` for the song covers: the cover of each song shows in the logo box of its card, and a song without a cover shows the logo.
+        - `namePosition: "bottom left"` (or another corner) and, if you want, `graphics` (the keys of `AudioTitleCards`, for example `logoDestinationId` for the picture of a connected channel, which the Studio uses as the first logo).
+
+        The cards are drawn inside the layer box, which must cover the whole frame, as in the Studio. A layer created through the API covers the frame unless you sent `position`. A request that turns the cards on (`showFileName` `true` with a `tv_*` preset, when the layer did not have both) and sends no `position` moves a smaller layer (for example an older layer with a simple title box) to the full frame, as the Studio does. A `position` you send in that request wins, and turning the cards off does not move the layer. The cards show the ID3 `title` and `artist` of each song when the playlist items carry them, else `name`. Back to the simple title: send a classic `textStylePreset`.
 
         **Auto-sync:** If the project has auto-sync enabled and is live, changes are automatically pushed to the stream. The response includes `synced: true/false`.
       operationId: updateLayer
@@ -3553,6 +4165,23 @@ paths:
                             duration: 60
                       - fileId: "507f1f77bcf86cd799439014"
                         name: "Episode 2"
+              playlistAddToRunning:
+                summary: "Add a video to a running playlist"
+                description: >-
+                  The two existing items go back with their `playlistItemId`; the video on air keeps playing. The
+                  new video, with no `playlistItemId`, plays after the first item.
+                value:
+                  keepPlayback: true
+                  settings:
+                    files:
+                      - playlistItemId: "507f1f77bcf86cd799439013_1765790000000_0_512"
+                        fileId: "507f1f77bcf86cd799439013"
+                        name: "Episode 1"
+                      - fileId: "507f1f77bcf86cd799439015"
+                        name: "Breaking news"
+                      - playlistItemId: "507f1f77bcf86cd799439014_1765790000000_1_77"
+                        fileId: "507f1f77bcf86cd799439014"
+                        name: "Episode 2"
               playlistSettings:
                 summary: "Playlist: update name, volume, loop"
                 value:
@@ -3571,6 +4200,19 @@ paths:
                       fontSize: 18
                       color: { r: 255, g: 255, b: 255, a: 1 }
                       backgroundColor: { r: 0, g: 0, b: 0, a: 0.7 }
+              videoPlaylistTitleCards:
+                summary: "Video playlist: turn on title cards (Red Tab, after ad breaks)"
+                value:
+                  settings:
+                    showFileName: true
+                    textStylePreset: "tv_tab_plate"
+                    namePosition: "bottom left"
+                    graphics:
+                      afterAdBreak: true
+                      showTimes: true
+                      board: true
+                      labels: { now: "You're watching", next: "Up next" }
+                      logoFileId: "507f1f77bcf86cd799439011"
               playlistAdPlaceholderPool:
                 summary: "Video playlist: three placeholder videos in shuffled order"
                 value:
@@ -3582,6 +4224,26 @@ paths:
                         - fileId: "507f1f77bcf86cd799439013"
                         - fileId: "507f1f77bcf86cd799439014"
                       shuffle: true
+              audioPlaylistTitleCards:
+                summary: "Audio playlist: turn the title cards on, as the Studio does"
+                value:
+                  settings:
+                    showFileName: true
+                    textStylePreset: "tv_tab_plate"
+                    showCoverImage: true
+                    namePosition: "bottom left"
+                    graphics:
+                      logoDestinationId: "UC1234567890abcdef"
+              audioPlaylistSongTags:
+                summary: "Audio playlist: songs with their ID3 title and artist"
+                value:
+                  settings:
+                    files:
+                      - fileId: "507f1f77bcf86cd799439013"
+                        title: "Midnight City"
+                        artist: "M83"
+                      - fileId: "507f1f77bcf86cd799439014"
+                        name: "Station ident"
               repositionLayer:
                 summary: "Any layer: resize and reposition"
                 value:
@@ -3612,6 +4274,13 @@ paths:
                   synced:
                     type: boolean
                     description: Whether changes were pushed to the live stream
+                  playbackKept:
+                    type: boolean
+                    description: >-
+                      Only on a `keepPlayback: true` files write. `true` when the video on air (or, in a paused
+                      video playlist, the video it paused on) is still in the list and keeps its place, and when a
+                      paused audio playlist stays stopped. `false` when that video was removed, when the list was
+                      emptied, or when nothing was playing and the playlist was not started.
         '400':
           description: Validation error
           content:
@@ -3619,6 +4288,16 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
               examples:
+                playlistItemFileMismatch:
+                  summary: keepPlayback with an id sent with another file
+                  value:
+                    error: true
+                    code: PLAYLIST_ITEM_FILE_MISMATCH
+                    message: One or more playlistItemId values are sent with another fileId than the playlist item has
+                    details:
+                      items:
+                        - playlistItemId: "507f1f77bcf86cd799439013_1765790000000_0_512"
+                          fileId: "507f1f77bcf86cd799439014"
                 unsupportedType:
                   summary: Unsupported layer type
                   value:
@@ -3645,6 +4324,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          description: With `keepPlayback`, a `playlistItemId` is not in the playlist. Nothing was changed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                playlistItemNotFound:
+                  summary: keepPlayback with an id the playlist does not have
+                  value:
+                    error: true
+                    code: PLAYLIST_ITEM_NOT_FOUND
+                    message: One or more playlistItemId values are not in the playlist (or are sent more often than they exist). Read the layer again and retry. If the project has changes that are not synced to the running stream, sync the stream first.
+                    details:
+                      playlistItemIds:
+                        - "507f1f77bcf86cd799439013_1765790000000_0_512"
         '429':
           $ref: '#/components/responses/RateLimited'
 
@@ -3815,9 +4510,11 @@ paths:
         |------|-------------------|-------------|
         | `video` | `fileId` | Single video file layer |
         | `videoPlaylist` | — | Video playlist with optional ad points and name overlay |
-        | `audioPlaylist` | — | Audio playlist with optional cover image |
+        | `audioPlaylist` | — | Audio playlist with optional cover image, or title cards |
 
-        For the full list of available settings per type, see the **Settings by Layer Type** table in the [Update Layer](#tag/layers/PUT/projects/{id}/layers/{layerId}) endpoint.
+        For the full list of available settings per type, see **Settings by Layer Type** in the [Update Layer](#tag/layers/PUT/projects/{id}/layers/{layerId}) endpoint.
+
+        A new `audioPlaylist` shows the simple title box (`preset_simple`, `showFileName: false`) unless you send a title card style (`tv_*` preset), as before. To show title cards, send the settings of **Title cards on an audio playlist** in [Update Layer](#tag/layers/PUT/projects/{id}/layers/{layerId}) with the new layer.
 
         ## Limits
         - Maximum **800 layers** per project
@@ -3859,7 +4556,7 @@ paths:
                     Layer type.
                     - `video`: Single video file layer (requires `settings.fileId`)
                     - `videoPlaylist`: Video playlist with optional ad points and name position overlay
-                    - `audioPlaylist`: Audio playlist with optional cover image display
+                    - `audioPlaylist`: Audio playlist with optional cover image display, or title cards
                 name:
                   type: string
                   description: Layer name (1-19 characters)
@@ -4010,7 +4707,7 @@ paths:
 
         **Playlist layers (`type: "videoPlaylist"` or `"audioPlaylist"`)**: Use `PlaylistPlayRequest` schema
         - Requires exactly **one** file identifier: `playlistItemId`, `fileId`, or `index`
-        - The `playlistItemId` is recommended for precise targeting. For simple cases like playing the first file, you can use `index: 0`
+        - The `playlistItemId` is recommended for precise targeting. A `files` write gives every item a new `playlistItemId` (unless it sends `keepPlayback: true`), so read the layer again after one. For simple cases like playing the first file, you can use `index: 0`
         - Optional `startFrom` to seek to position (video playlists only, ignored for audio)
         - Optional `switchScene` to auto-switch scenes
 
@@ -6838,6 +7535,7 @@ paths:
         Rename one or more files. Accepts an array of file ID and name pairs (1-700 items).
         Returns partial success — files that could not be renamed appear in the `failed` array.
         Duplicate file IDs in the same request are rejected.
+        Does not change the names already in a playlist.
       operationId: renameFiles
       tags:
         - Files
@@ -7356,9 +8054,8 @@ tags:
       The full reference, with every tool, input, response field, limit and error code, is at
       [developers.livereacting.com/mcp](https://developers.livereacting.com/mcp/).
 
-      > **Included with every paid plan**, exactly like the REST API. A Free account gets
-      > `403 API_ACCESS_REQUIRES_PAID_PLAN` on every call, and the error text tells your agent
-      > what to do about it.
+      > **Included with every plan, the Free plan too**, exactly like the REST API. On the Free plan,
+      > streams follow the Free plan limits, and a refusal tells your agent which limit applies.
 
       ---
 
@@ -7399,12 +8096,12 @@ tags:
 
       ## What the agent gets
 
-      30 tools in five groups, all prefixed `livereacting_`.
+      32 tools in five groups, all prefixed `livereacting_`.
 
       | Group | Tools |
       |---|---|
       | `account` | `list_destinations`, `validate_destinations` |
-      | `editor` | `list_projects`, `get_project`, `create_project`, `update_project`, `get_scenes`, `manage_scene`, `activate_scene`, `create_scene_with_playlist`, `add_layer`, `get_layer`, `set_playlist` |
+      | `editor` | `list_projects`, `get_project`, `create_project`, `update_project`, `get_scenes`, `manage_scene`, `activate_scene`, `create_scene_with_playlist`, `add_layer`, `get_layer`, `set_playlist`, `edit_playlist`, `set_titles` |
       | `streams` | `start_stream`, `stop_stream`, `get_stream_status`, `schedule_stream`, `cancel_schedules`, `sync_stream`, `list_broadcasts` |
       | `media` | `list_media`, `get_media_file`, `upload_file`, `complete_upload`, `import_media`, `import_from_url`, `get_import_status`, `encode_media`, `get_encode_status` |
       | `analytics` | `get_stream_analytics` |
@@ -7463,10 +8160,11 @@ tags:
 
       ## Behaviour worth knowing before it surprises you
 
-      **`set_playlist` replaces the whole playlist.** It is not an append, and it resets the
-      playback position. To add one video, read the layer, change the complete list, write the
-      complete list back. The tool reports when a write shrinks the playlist, but it still does
-      what it was asked.
+      **`set_playlist` replaces the whole playlist.** It is not an append, and by default it resets
+      the playback position. To add, remove or move videos, use `edit_playlist`: it sends only the
+      change, and the video on air keeps playing. To rewrite the whole list with `set_playlist`,
+      read the layer, change the complete list, write the complete list back. The tool reports when
+      a write shrinks the playlist, but it still does what it was asked.
 
       **Starting and stopping a stream is not idempotent.** After a timeout, call
       `get_stream_status` rather than retrying. `PREPARING` or `LIVE` means the start worked;
